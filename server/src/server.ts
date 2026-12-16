@@ -4,6 +4,7 @@ import { connectMongo, disconnectMongo } from './db/mongo.js';
 import { createLogger } from './lib/logger.js';
 import { createEmailSender } from './services/email/index.js';
 import { createMediaStore } from './services/media/index.js';
+import { startStorySweeper } from './services/stories.js';
 import { createApp } from './app.js';
 
 /**
@@ -15,12 +16,10 @@ async function main() {
   const logger = createLogger({ level: env.LOG_LEVEL, pretty: env.NODE_ENV === 'development' });
   await connectMongo(env.MONGO_URL);
 
-  const app = createApp({
-    env,
-    logger,
-    email: createEmailSender(env, logger),
-    media: createMediaStore(env),
-  });
+  const media = createMediaStore(env);
+  const app = createApp({ env, logger, email: createEmailSender(env, logger), media });
+  // Every 10 minutes, delete expired stories together with their images (ADR 0027).
+  const stopSweeper = startStorySweeper(media, logger);
   // We create the HTTP server ourselves (instead of app.listen) because Socket.IO (M5)
   // must attach to this same server object to share the port with the REST API.
   const server = http.createServer(app);
@@ -34,6 +33,7 @@ async function main() {
   // pool, then exit. Without this, requests in progress during a deploy would be cut off.
   const shutdown = (signal: string) => {
     logger.info(`${signal} received, shutting down`);
+    stopSweeper();
     server.close(async () => {
       await disconnectMongo();
       process.exit(0);
