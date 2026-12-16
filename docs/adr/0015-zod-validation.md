@@ -14,8 +14,10 @@ injection (for example `{ "email": { "$ne": null } }`) and bad data in the datab
 Use **Zod 4** schemas for:
 
 - environment variables at startup (`server/src/config/env.ts`),
-- every REST request (`body`, `params`, `query`) via a `validate(schema)` middleware that returns
-  `400` with field-level errors,
+- every REST request: each handler starts with `schema.parse(req.body)` (or params/query). A
+  failed parse throws a `ZodError`, which the error handler turns into `400 VALIDATION_FAILED` with
+  field-level errors. (Parsing inside the handler, rather than in a separate middleware, keeps
+  the parsed value fully typed in the handler; decided while implementing M1.)
 - every socket event payload, checked at the top of each handler; invalid payloads get an error ack.
 
 Types are derived from the schemas (`z.infer`), so each shape is written once.

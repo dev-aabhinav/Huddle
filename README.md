@@ -4,24 +4,24 @@
 peer-to-peer video calls.** Built with MongoDB, Express, React and Node.js (TypeScript), Socket.IO
 and WebRTC.
 
-> **Status: M0 (project setup) done.** The API skeleton, health checks, frontend scaffold, CI and
-> all architecture decisions are in place. Features are being built milestone by milestone; this
+> **Status: M1 (auth and security) done.** API skeleton, health checks, full account and session
+> security, frontend scaffold, CI and all architecture decisions are in place. Features are being built milestone by milestone; this
 > README lists only what exists. Live demo link: not deployed yet.
 
 [![CI](https://github.com/dev-aabhinav/huddle/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-aabhinav/huddle/actions/workflows/ci.yml)
 
 ## Features
 
-| Feature                                                                                  | Status                        |
-| ---------------------------------------------------------------------------------------- | ----------------------------- |
-| Accounts: sign-up with email OTP, login, refresh rotation, password reset/change, delete | planned (M1)                  |
-| Profiles, avatars (Cloudinary), friends, user search                                     | planned (M2)                  |
-| Feed with images, likes, comments; 24-hour stories                                       | planned (M3)                  |
-| React + Redux Toolkit frontend, dark mode                                                | scaffold only (M0); app in M4 |
-| Real-time chat: 1:1 and groups, receipts, typing, presence, reconnect catch-up           | planned (M5)                  |
-| 1:1 video/audio calls over WebRTC                                                        | planned (M6)                  |
-| Multi-instance Socket.IO with Redis, load tests                                          | planned (M7)                  |
-| Live deployment                                                                          | planned (M8)                  |
+| Feature                                                                                                                                                       | Status                        |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Accounts: sign-up with email code, login, refresh rotation with reuse detection, logout (one/all devices), password reset/change, delete account, rate limits | **done (M1)**                 |
+| Profiles, avatars (Cloudinary), friends, user search                                                                                                          | planned (M2)                  |
+| Feed with images, likes, comments; 24-hour stories                                                                                                            | planned (M3)                  |
+| React + Redux Toolkit frontend, dark mode                                                                                                                     | scaffold only (M0); app in M4 |
+| Real-time chat: 1:1 and groups, receipts, typing, presence, reconnect catch-up                                                                                | planned (M5)                  |
+| 1:1 video/audio calls over WebRTC                                                                                                                             | planned (M6)                  |
+| Multi-instance Socket.IO with Redis, load tests                                                                                                               | planned (M7)                  |
+| Live deployment                                                                                                                                               | planned (M8)                  |
 
 ## Measured results
 
@@ -46,7 +46,7 @@ flowchart LR
     B <-. "WebRTC media, peer to peer" .-> P[Other browser]
 ```
 
-Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Every technology choice, with the
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/API.md](docs/API.md), [docs/SECURITY.md](docs/SECURITY.md). Every technology choice, with the
 alternatives that were rejected: [docs/adr/](docs/adr/README.md).
 
 ## Quick start (local)
@@ -76,6 +76,9 @@ npm run dev:client
 ```
 
 Open http://localhost:5173. The page shows `API: up` when the frontend can reach the API.
+
+In development, emails are not sent: they are printed in the API's log (`EMAIL_PROVIDER=console`),
+so the sign-up verification code appears in the `npm run dev:server` terminal.
 
 ### Checks (same as CI)
 
