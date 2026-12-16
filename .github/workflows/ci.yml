@@ -22,15 +22,17 @@ jobs:
 
     # Real MongoDB and Redis for the server tests, started next to the job, same as
     # docker-compose.yml does locally. Tests reach them on localhost.
+    # Official Docker images, pulled from Amazon's public mirror instead of Docker Hub: Docker Hub
+    # rate-limits anonymous pulls from shared CI runners (it failed a run with 429 Too Many Requests).
     services:
       mongo:
-        image: mongo:8.0
+        image: public.ecr.aws/docker/library/mongo:8.0
         ports: ['27017:27017']
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
           --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
-        image: redis:7.4-alpine
+        image: public.ecr.aws/docker/library/redis:7.4-alpine
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"
