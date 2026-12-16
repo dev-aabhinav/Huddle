@@ -9,6 +9,7 @@ import {
   type UserDoc,
 } from '../models/User.js';
 import { RefreshToken } from '../models/RefreshToken.js';
+import { FriendRequest } from '../models/FriendRequest.js';
 import { VerificationCode } from '../models/VerificationCode.js';
 import type {
   ChangePasswordInput,
@@ -20,6 +21,9 @@ import type {
 import { consumeCode, issueCode } from './codes.js';
 import type { EmailMessage, EmailSender } from './email/index.js';
 import { passwordResetEmail, verificationEmail } from './email/templates.js';
+import type { MediaStore } from './media/index.js';
+import type { ImageUrls } from './media/urls.js';
+import type { Logger } from '../lib/logger.js';
 import { getDummyHash, hashPassword, verifyPassword } from './password.js';
 import {
   issueRefreshToken,
@@ -50,8 +54,14 @@ const DUPLICATE_KEY = 11000;
  * It is a factory: createAuthService({ env, email }) returns an object of functions that share
  * the config and email sender, without global variables.
  */
-export function createAuthService(deps: { env: Env; email: EmailSender }) {
-  const { env, email } = deps;
+export function createAuthService(deps: {
+  env: Env;
+  email: EmailSender;
+  images: ImageUrls;
+  media: MediaStore | null;
+  logger: Logger;
+}) {
+  const { env, email, images, media, logger } = deps;
 
   async function sendEmail(message: EmailMessage): Promise<void> {
     try {
@@ -64,7 +74,7 @@ export function createAuthService(deps: { env: Env; email: EmailSender }) {
   async function startSession(user: UserDoc): Promise<Session> {
     const userId = user._id.toString();
     return {
-      user: toPublicUser(user),
+      user: toPublicUser(user, images),
       accessToken: signAccessToken(userId, env.JWT_ACCESS_SECRET),
       refreshToken: await issueRefreshToken(user._id),
     };
@@ -166,7 +176,7 @@ export function createAuthService(deps: { env: Env; email: EmailSender }) {
       const { userId, refreshToken } = await rotateRefreshToken(rawRefreshToken);
       const user = await loadUser(userId);
       return {
-        user: toPublicUser(user),
+        user: toPublicUser(user, images),
         accessToken: signAccessToken(userId, env.JWT_ACCESS_SECRET),
         refreshToken,
       };
@@ -213,13 +223,13 @@ export function createAuthService(deps: { env: Env; email: EmailSender }) {
     },
 
     async me(userId: string): Promise<PublicUser> {
-      return toPublicUser(await loadUser(userId));
+      return toPublicUser(await loadUser(userId), images);
     },
 
     /**
      * Permanently delete the account. Requires the password again, so a stolen (still valid)
      * access token alone cannot destroy an account. Later milestones extend the cleanup to
-     * posts, friendships, chats and media.
+     * posts, chats and messages.
      */
     async deleteAccount(userId: string, password: string): Promise<void> {
       const user = await loadUserWithPassword(userId);
@@ -230,6 +240,16 @@ export function createAuthService(deps: { env: Env; email: EmailSender }) {
       // and the user can simply try again (no orphaned sessions pointing at nobody).
       await RefreshToken.deleteMany({ user: user._id });
       await VerificationCode.deleteMany({ user: user._id });
+      // Remove them from every friend's list, and drop requests in either direction.
+      await User.updateMany({ friends: user._id }, { $pull: { friends: user._id } });
+      await FriendRequest.deleteMany({ $or: [{ from: user._id }, { to: user._id }] });
+      if (user.avatarPublicId && media) {
+        // Best effort: a Cloudinary hiccup must not block deleting the account. The orphaned
+        // image is logged so it can be removed by hand.
+        await media.destroy(user.avatarPublicId).catch((err: unknown) => {
+          logger.warn({ err, publicId: user.avatarPublicId }, 'could not delete avatar');
+        });
+      }
       await User.deleteOne({ _id: user._id });
     },
   };
