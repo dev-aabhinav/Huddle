@@ -1,0 +1,52 @@
+# 0009. TURN: Cloudflare Realtime TURN in production, coturn locally
+
+- Status: Proposed (owner approval needed before creating a Cloudflare account, M8)
+- Date: 2026-12-16
+
+## Context
+
+STUN alone works for most home networks, but calls fail when both peers are behind symmetric NATs
+or firewalls that block UDP. A TURN server relays the media in those cases. TURN costs bandwidth
+(a 1:1 video call relays roughly 1–3 Mbit/s per direction), so providers charge per GB.
+
+Pricing checked on 2026-12-16 (re-check before signing up):
+
+- **Cloudflare Realtime TURN:** first 1,000 GB per month free, then $0.05/GB; free unlimited STUN
+  at `stun.cloudflare.com`. Credentials are generated through an API call with a short TTL.
+- **Metered.ca:** the pricing page lists a 500 MB/month free trial; paid plans from $99/month.
+  Their separate "Open Relay" project advertises 20 GB/month free. Sources disagreed.
+- **Self-hosted coturn:** free software, but needs a public server with UDP ports open; no free
+  hosting tier that suits it was found (Render does not expose UDP).
+
+## Decision
+
+- **Production:** Cloudflare Realtime TURN. Our API calls Cloudflare's credential endpoint and
+  returns short-lived ICE servers to logged-in users (`GET /api/calls/ice-servers`), so the TURN
+  key never reaches the browser.
+- **Local development and tests:** a **coturn** container in Docker Compose, so the relay path can
+  be tested without any account.
+- **STUN:** Cloudflare's free STUN server, plus Google's public STUN as a second option.
+
+## Alternatives considered
+
+- **STUN only.** Rejected: calls between users on strict networks (many mobile carriers and
+  offices) would fail without any fallback.
+- **Metered.ca.** Rejected: the free allowance is small and inconsistently documented; the paid jump is large.
+- **Self-hosted coturn in production.** Rejected: needs a VM with a public IP and open UDP ports,
+  which costs money and adds a server to keep patched.
+- **Public "free TURN" lists.** Rejected: unknown operators relaying our users' traffic, no uptime guarantee.
+
+## Consequences
+
+- One more outside account (Cloudflare) and two secrets (`TURN_KEY_ID`, `TURN_KEY_API_TOKEN`).
+- Beyond 1,000 GB/month it costs money; at demo scale that will not be reached, and usage can be
+  checked in the Cloudflare dashboard. **The owner approves before the account is created.**
+- If the credential endpoint is down, the API returns STUN-only ICE servers and the call still
+  works on easy networks (documented in `docs/RUNBOOK.md`).
+
+## How I would explain this in an interview
+
+"STUN tells a browser its public address, which is enough for most NATs. When both sides are
+behind symmetric NATs, TURN relays the media. I used Cloudflare's TURN because it has a large free
+tier, and my API mints short-lived credentials so the key never ships to the browser. Locally I
+run coturn in Docker to test the relay path."
