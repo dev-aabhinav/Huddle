@@ -4,6 +4,8 @@ import { loadEnv } from '../src/config/env.js';
 const valid = {
   MONGO_URL: 'mongodb://localhost:27017/huddle',
   CLIENT_ORIGIN: 'http://localhost:5173',
+  JWT_ACCESS_SECRET: 'a'.repeat(32),
+  CODE_HASH_SECRET: 'b'.repeat(32),
 };
 
 describe('loadEnv', () => {
@@ -11,6 +13,8 @@ describe('loadEnv', () => {
     const env = loadEnv({ ...valid, PORT: '5000' });
     expect(env.PORT).toBe(5000);
     expect(env.NODE_ENV).toBe('development');
+    expect(env.EMAIL_PROVIDER).toBe('console');
+    expect(env.LOG_LEVEL).toBe('info');
   });
 
   it('defaults PORT to 4000 when it is not set', () => {
@@ -18,7 +22,8 @@ describe('loadEnv', () => {
   });
 
   it('rejects a missing MONGO_URL with a message naming the variable', () => {
-    expect(() => loadEnv({ CLIENT_ORIGIN: valid.CLIENT_ORIGIN })).toThrow(/MONGO_URL/);
+    const { MONGO_URL: _omit, ...rest } = valid;
+    expect(() => loadEnv(rest)).toThrow(/MONGO_URL/);
   });
 
   it('rejects a MONGO_URL that is not a mongodb URI', () => {
@@ -31,5 +36,26 @@ describe('loadEnv', () => {
 
   it('rejects a CLIENT_ORIGIN that is not a URL', () => {
     expect(() => loadEnv({ ...valid, CLIENT_ORIGIN: 'localhost' })).toThrow(/CLIENT_ORIGIN/);
+  });
+
+  it('rejects secrets shorter than 32 characters', () => {
+    expect(() => loadEnv({ ...valid, JWT_ACCESS_SECRET: 'short' })).toThrow(/JWT_ACCESS_SECRET/);
+  });
+
+  it('rejects using the same value for both secrets', () => {
+    expect(() => loadEnv({ ...valid, CODE_HASH_SECRET: valid.JWT_ACCESS_SECRET })).toThrow(
+      /CODE_HASH_SECRET/,
+    );
+  });
+
+  it('requires BREVO_API_KEY when EMAIL_PROVIDER is brevo', () => {
+    expect(() => loadEnv({ ...valid, EMAIL_PROVIDER: 'brevo' })).toThrow(/BREVO_API_KEY/);
+    expect(loadEnv({ ...valid, EMAIL_PROVIDER: 'brevo', BREVO_API_KEY: 'k' }).EMAIL_PROVIDER).toBe(
+      'brevo',
+    );
+  });
+
+  it('refuses the console email provider in production', () => {
+    expect(() => loadEnv({ ...valid, NODE_ENV: 'production' })).toThrow(/EMAIL_PROVIDER/);
   });
 });
