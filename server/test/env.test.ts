@@ -58,4 +58,33 @@ describe('loadEnv', () => {
   it('refuses the console email provider in production', () => {
     expect(() => loadEnv({ ...valid, NODE_ENV: 'production' })).toThrow(/EMAIL_PROVIDER/);
   });
+
+  it('treats empty optional values (as in a copied .env.example) as not set', () => {
+    const env = loadEnv({
+      ...valid,
+      BREVO_API_KEY: '',
+      CLOUDINARY_CLOUD_NAME: '',
+      CLOUDINARY_API_KEY: '',
+      CLOUDINARY_API_SECRET: '',
+    });
+    expect(env.BREVO_API_KEY).toBeUndefined();
+    expect(env.CLOUDINARY_CLOUD_NAME).toBeUndefined();
+  });
+
+  it('requires all three Cloudinary variables or none', () => {
+    expect(() => loadEnv({ ...valid, CLOUDINARY_CLOUD_NAME: 'demo' })).toThrow(/all three/);
+    const env = loadEnv({
+      ...valid,
+      CLOUDINARY_CLOUD_NAME: 'demo',
+      CLOUDINARY_API_KEY: 'key',
+      CLOUDINARY_API_SECRET: 'secret',
+    });
+    expect(env.CLOUDINARY_CLOUD_NAME).toBe('demo');
+  });
+
+  it('requires Cloudinary in production', () => {
+    expect(() =>
+      loadEnv({ ...valid, NODE_ENV: 'production', EMAIL_PROVIDER: 'brevo', BREVO_API_KEY: 'k' }),
+    ).toThrow(/CLOUDINARY/);
+  });
 });

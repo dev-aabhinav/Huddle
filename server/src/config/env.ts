@@ -5,6 +5,12 @@ import { z } from 'zod';
  * this schema. If anything is missing or malformed the process stops immediately with a
  * clear message ("fail fast"), instead of crashing later in the middle of a request.
  */
+/**
+ * An optional value where an empty string counts as "not set". A copied .env.example contains
+ * lines like `BREVO_API_KEY=` which arrive as "" rather than undefined.
+ */
+const optionalValue = z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional());
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -27,7 +33,13 @@ const envSchema = z
     // "console" prints emails to the log (development and tests); "brevo" really sends them.
     EMAIL_PROVIDER: z.enum(['console', 'brevo']).default('console'),
     EMAIL_FROM: z.email().default('no-reply@huddle.local'),
-    BREVO_API_KEY: z.string().optional(),
+    BREVO_API_KEY: optionalValue,
+
+    // Cloudinary (ADR 0013). Optional in development: without them, image uploads answer
+    // 503 MEDIA_NOT_CONFIGURED and everything else works. Required in production.
+    CLOUDINARY_CLOUD_NAME: optionalValue,
+    CLOUDINARY_API_KEY: optionalValue,
+    CLOUDINARY_API_SECRET: optionalValue,
   })
   // superRefine adds checks that involve more than one variable.
   .superRefine((env, ctx) => {
@@ -43,6 +55,27 @@ const envSchema = z
         code: 'custom',
         path: ['EMAIL_PROVIDER'],
         message: 'EMAIL_PROVIDER=console would print login codes to the production log',
+      });
+    }
+    const cloudinaryVars = [
+      env.CLOUDINARY_CLOUD_NAME,
+      env.CLOUDINARY_API_KEY,
+      env.CLOUDINARY_API_SECRET,
+    ];
+    const cloudinarySet = cloudinaryVars.filter(Boolean).length;
+    // All three or none: two out of three is always a typo, better caught at startup.
+    if (cloudinarySet !== 0 && cloudinarySet !== 3) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CLOUDINARY_CLOUD_NAME'],
+        message: 'Set all three CLOUDINARY_* variables, or none of them',
+      });
+    }
+    if (env.NODE_ENV === 'production' && cloudinarySet !== 3) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CLOUDINARY_CLOUD_NAME'],
+        message: 'Cloudinary must be configured in production',
       });
     }
     // One secret per purpose: a leak of one must not compromise the other.
