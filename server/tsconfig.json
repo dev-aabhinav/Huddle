@@ -1,0 +1,22 @@
+{
+  // Type-checking config used by the editor, `npm run typecheck` and Vitest.
+  // It covers src/ AND test/. The build config (tsconfig.build.json) narrows it to src/ only.
+  "compilerOptions": {
+    "target": "ES2023",
+    // NodeNext = "follow Node's own ES module rules": relative imports must end in .js
+    // (the name of the file that will exist after compiling), exactly as Node needs at runtime.
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "dist",
+    "rootDir": ".",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "sourceMap": true,
+    "types": ["node"]
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}
