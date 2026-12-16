@@ -7,6 +7,12 @@ raw output is saved in [`results/`](results/), named `YYYY-MM-DD-<what>.md`, wit
 - the machine or hosted service specs (CPU, RAM, Node version, network setup),
 - the raw output, and the numbers derived from it.
 
+Checks done so far:
+
+| Check                                            | Script                                       | Result                                              |
+| ------------------------------------------------ | -------------------------------------------- | --------------------------------------------------- |
+| Feed query uses the index with no in-memory sort | [`feed-query-plan.mts`](feed-query-plan.mts) | [2026-12-16](results/2026-12-16-feed-query-plan.md) |
+
 Planned measurements (scripts arrive in M7):
 
 | Measurement                                                                        | Tool                                  | Status           |
