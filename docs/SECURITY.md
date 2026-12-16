@@ -1,6 +1,6 @@
 # Security
 
-> Version 1 (M1): authentication and account security. Extended in later milestones (uploads,
+> Version 2 (M2): authentication and account security, plus profiles, privacy and uploads. Extended in later milestones (uploads,
 > sockets, calls) and finished in M9.
 
 ## Threat model (what we defend against)
@@ -23,6 +23,12 @@
 | Secrets in logs                                           | pino redacts `Authorization`, `Cookie` and `Set-Cookie` headers                                                                                                                      |
 | Secrets in git                                            | `.env` git-ignored; only `.env.example` with placeholders; env validated at startup (secrets ≥ 32 chars, two different secrets)                                                      |
 | Codes printed in production logs                          | startup refuses `EMAIL_PROVIDER=console` when `NODE_ENV=production`                                                                                                                  |
+| Malicious upload (HTML/SVG/script renamed `.png`)         | type detected from the file's magic bytes, only JPEG/PNG/WebP accepted, SVG never accepted; Cloudinary re-checks `allowed_formats`; files never touch our disk                       |
+| Huge or many uploads (memory/disk exhaustion)             | multer limits: 5 MB, one file, few fields/parts; 20 uploads per user per hour                                                                                                        |
+| Regex injection / ReDoS through search                    | the query is escaped (`escapeRegex`) and anchored with `^`; length 1–30                                                                                                              |
+| Private profile details leaking                           | `friends`-only profiles omit bio, friend count and friend list for non-friends (fields left out, not nulled); tested                                                                 |
+| Probing friend request ids                                | acting on someone else's request returns the same 404 as a missing one                                                                                                               |
+| Scraping / abuse by a logged-in user                      | per-user limit of 600 requests / 15 min on users and friends routes, keyed by user id                                                                                                |
 | Missing security headers                                  | helmet                                                                                                                                                                               |
 
 ## Known limitations (accepted trade-offs)
@@ -40,6 +46,12 @@
   so multiple instances share counts.
 - **Unverified pending sign-ups can be overwritten** by signing up again with the same email (by
   design: the owner never verified it). They expire after 24 hours.
+
+- **Search results show name, username and avatar of any verified user**, even friends-only ones,
+  so people can find each other. Only bio, friend count and friend list are private.
+- **Friendship writes are two updates without a transaction**; a crash in between leaves a
+  one-sided friendship that a retry repairs ([ADR 0025](adr/0025-friendships-as-arrays.md)).
+- **Avatar URLs are public** once known (Cloudinary delivery URLs need no login), like most social apps.
 
 ## Reporting
 

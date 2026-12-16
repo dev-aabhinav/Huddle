@@ -86,7 +86,7 @@ Layers inside the API:
 | Service       | `services/auth.ts`, `services/tokens.ts` | no: plain functions, reusable from sockets (M5)  |
 | Model         | `models/User.ts`                         | no: schema, indexes                              |
 
-## 4. Data model (planned; indexes are part of the design)
+## 4. Data model (users, sessions, codes and friend requests built; the rest planned)
 
 ```mermaid
 erDiagram
@@ -110,7 +110,8 @@ erDiagram
       string bio
       string avatarPublicId "Cloudinary"
       string privacy "public | friends"
-      ObjectId[] friends
+      ObjectId[] friends "max 1000, both sides (ADR 0025)"
+      string[] searchTerms "name words + username, lowercase"
       bool emailVerified
       date passwordChangedAt
       date unverifiedExpiresAt "TTL: unverified sign-ups"
@@ -134,7 +135,7 @@ erDiagram
     FRIEND_REQUEST {
       ObjectId from
       ObjectId to
-      string status "pending | accepted | rejected | cancelled"
+      date createdAt "exists only while pending"
     }
     POST {
       ObjectId author
@@ -190,19 +191,52 @@ erDiagram
     }
 ```
 
-Indexes, each tied to a query (users, refresh tokens and verification codes are built; the rest are planned):
+Indexes, each tied to a query (users, refresh tokens, verification codes and friend requests are built; the rest are planned):
 
-| Collection     | Index                                                                            | Serves                                    |
-| -------------- | -------------------------------------------------------------------------------- | ----------------------------------------- |
-| users          | `{ email: 1 }` unique, `{ username: 1 }` unique                                  | login, sign-up uniqueness                 |
-| refreshtokens  | `{ tokenHash: 1 }` unique; `{ expiresAt: 1 }` TTL                                | refresh lookup; automatic cleanup         |
-| friendrequests | `{ from: 1, to: 1 }` unique (pending); `{ to: 1, status: 1 }`                    | no duplicate requests; inbox              |
-| posts          | `{ author: 1, createdAt: -1, _id: -1 }`                                          | feed of friends' posts, cursor pagination |
-| comments       | `{ post: 1, createdAt: -1, _id: -1 }`                                            | comments under a post                     |
-| stories        | `{ expiresAt: 1 }` TTL (`expireAfterSeconds: 0`); `{ author: 1, createdAt: -1 }` | expiry; stories of friends                |
-| chats          | `{ 'members.user': 1, lastMessageAt: -1 }`                                       | chat list sorted by activity              |
-| messages       | `{ chat: 1, seq: -1 }` unique; `{ sender: 1, clientMessageId: 1 }` unique        | history + catch-up; idempotent sends      |
-| notifications  | `{ user: 1, createdAt: -1 }`                                                     | notification list                         |
+| Collection        | Index                                                                                 | Serves                                              |
+| ----------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| users             | `{ email: 1 }` unique, `{ username: 1 }` unique                                       | login, sign-up uniqueness, profile by username      |
+| users             | `{ searchTerms: 1 }` (multikey)                                                       | prefix search `^q` on any name word or username     |
+| users             | `{ friends: 1 }` (multikey)                                                           | "who has X as a friend" (account deletion cleanup)  |
+| users             | `{ unverifiedExpiresAt: 1 }` TTL                                                      | delete unverified sign-ups after 24 h               |
+| verificationcodes | `{ user: 1, purpose: 1 }` unique; `{ expiresAt: 1 }` TTL                              | one live code per purpose; cleanup                  |
+| refreshtokens     | `{ tokenHash: 1 }` unique; `{ expiresAt: 1 }` TTL                                     | refresh lookup; automatic cleanup                   |
+| friendrequests    | `{ from: 1, to: 1 }` unique; `{ to: 1, createdAt: -1 }`; `{ from: 1, createdAt: -1 }` | no duplicate requests; incoming list; outgoing list |
+| posts             | `{ author: 1, createdAt: -1, _id: -1 }`                                               | feed of friends' posts, cursor pagination           |
+| comments          | `{ post: 1, createdAt: -1, _id: -1 }`                                                 | comments under a post                               |
+| stories           | `{ expiresAt: 1 }` TTL (`expireAfterSeconds: 0`); `{ author: 1, createdAt: -1 }`      | expiry; stories of friends                          |
+| chats             | `{ 'members.user': 1, lastMessageAt: -1 }`                                            | chat list sorted by activity                        |
+| messages          | `{ chat: 1, seq: -1 }` unique; `{ sender: 1, clientMessageId: 1 }` unique             | history + catch-up; idempotent sends                |
+| notifications     | `{ user: 1, createdAt: -1 }`                                                          | notification list                                   |
+
+### Friend request flow (built, M2; [ADR 0025](adr/0025-friendships-as-arrays.md))
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: A sends request to B
+    Pending --> Friends: B accepts
+    Pending --> [*]: B rejects / A cancels (document deleted)
+    [*] --> Friends: A sends to B while B's request to A is pending (auto-accept)
+    Friends --> [*]: either unfriends ($pull on both users)
+```
+
+### Image uploads (built, M2; [ADR 0013](adr/0013-cloudinary-media.md))
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    participant CL as Cloudinary
+    participant DB as MongoDB
+    C->>A: PUT /api/users/me/avatar (multipart, ≤ 5 MB)
+    A->>A: auth, per-user upload limit, multer (memory, size cap)
+    A->>A: check magic bytes (JPEG/PNG/WebP)
+    A->>CL: upload_stream (folder huddle/avatars)
+    CL-->>A: public_id
+    A->>DB: save avatarPublicId
+    A->>CL: destroy old public_id (best effort)
+    A-->>C: user with avatar URLs (transforms in the URL)
+```
 
 ## 5. Auth flow (built, M1; [ADR 0010](adr/0010-jwt-auth.md), [ADR 0011](adr/0011-token-storage.md))
 

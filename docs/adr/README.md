@@ -28,6 +28,9 @@ fact; a changed decision gets a new ADR that supersedes the old one.
 | [0020](0020-ci-cd.md)                         | GitHub Actions                                              | Accepted                         |
 | [0021](0021-message-delivery-guarantees.md)   | Persist-then-deliver, client IDs, per-chat sequence numbers | Accepted                         |
 | [0022](0022-cursor-pagination.md)             | Cursor-based pagination                                     | Accepted                         |
+| [0023](0023-refresh-reuse-grace-window.md)    | 10-second grace window for refresh-token reuse              | Accepted                         |
+| [0024](0024-one-time-email-codes.md)          | Six-digit email codes for verification and reset            | Accepted                         |
+| [0025](0025-friendships-as-arrays.md)         | Friend ids as arrays on both users; pending-only requests   | Accepted                         |
 
 "Proposed (owner approval needed)" means the choice involves creating an account with an outside
 provider; it is free at the time of writing, but the owner confirms before any account is made.
