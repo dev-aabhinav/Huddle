@@ -9,15 +9,17 @@ import {
   usernameParams,
 } from '../schemas/users.js';
 import type { FriendService } from '../services/friends.js';
+import type { PostService } from '../services/posts.js';
 import type { UserService } from '../services/users.js';
 
 /** /api/users: profiles, search, avatar. Every route requires login (applied in app.ts). */
 export function createUserRouter(deps: {
   users: UserService;
   friends: FriendService;
+  posts: PostService;
   limits: ReturnType<typeof createUserRateLimiters>;
 }): Router {
-  const { users, friends, limits } = deps;
+  const { users, friends, posts, limits } = deps;
   const router = Router();
 
   // Express matches routes in the order they are registered, so fixed paths like /search and
@@ -55,6 +57,12 @@ export function createUserRouter(deps: {
     const { username } = usernameParams.parse(req.params);
     const { limit, cursor } = paginationQuery.parse(req.query);
     res.json(await friends.listOf(authUserId(req), username, limit, cursor));
+  });
+
+  router.get('/:username/posts', async (req, res) => {
+    const { username } = usernameParams.parse(req.params);
+    const { limit, cursor } = paginationQuery.parse(req.query);
+    res.json(await posts.listByUser(authUserId(req), username, limit, cursor));
   });
 
   return router;
