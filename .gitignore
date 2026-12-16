@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment files: real values never go in git; only *.env.example files are committed
+.env
+.env.*
+!.env.example
+
+# Logs and OS / editor clutter
+*.log
+npm-debug.log*
+.DS_Store
+.vscode/
+.idea/
+
+# Test and benchmark scratch output (final results in bench/results/ ARE committed)
+playwright-report/
+test-results/
+bench/tmp/
