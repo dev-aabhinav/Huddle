@@ -16,6 +16,8 @@ export const IMAGE_VARIANTS = {
   thumb: 'c_fill,w_320,h_320,f_auto,q_auto',
   feed: 'c_limit,w_1080,f_auto,q_auto',
   full: 'c_limit,w_2048,f_auto,q_auto',
+  // Portrait phone screen: fit inside 1080x1920 without cropping.
+  story: 'c_limit,w_1080,h_1920,f_auto,q_auto',
 } as const;
 
 export type ImageVariant = keyof typeof IMAGE_VARIANTS;
@@ -23,6 +25,13 @@ export type ImageVariant = keyof typeof IMAGE_VARIANTS;
 export interface AvatarUrls {
   small: string;
   large: string;
+}
+
+/** One post image at three sizes: grid thumbnail, feed width, full-screen viewer. */
+export interface PostImageUrls {
+  thumb: string;
+  feed: string;
+  full: string;
 }
 
 /** Builds URLs for one Cloudinary account. With no cloud name configured, every URL is null. */
@@ -37,6 +46,12 @@ export function createImageUrls(cloudName: string | undefined) {
       const small = url(publicId, 'avatarSmall');
       const large = url(publicId, 'avatarLarge');
       return small && large ? { small, large } : null;
+    },
+    postImage(publicId: string): PostImageUrls | null {
+      const thumb = url(publicId, 'thumb');
+      const feed = url(publicId, 'feed');
+      const full = url(publicId, 'full');
+      return thumb && feed && full ? { thumb, feed, full } : null;
     },
   };
 }

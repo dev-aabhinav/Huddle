@@ -65,13 +65,13 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
 
   if (err instanceof MulterError) {
     // multer stops reading the upload as soon as a limit is crossed.
-    const tooLarge = err.code === 'LIMIT_FILE_SIZE';
-    res.status(tooLarge ? 413 : 400).json({
-      error: {
-        code: tooLarge ? 'FILE_TOO_LARGE' : 'INVALID_UPLOAD',
-        message: tooLarge ? 'Image must be 5 MB or smaller' : 'Invalid upload',
-      },
-    });
+    const [status, code, message] =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? [413, 'FILE_TOO_LARGE', 'Each image must be 5 MB or smaller']
+        : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE'
+          ? [400, 'TOO_MANY_FILES', 'Too many files, or a file in an unexpected field']
+          : [400, 'INVALID_UPLOAD', 'Invalid upload'];
+    res.status(status).json({ error: { code, message } });
     return;
   }
 
