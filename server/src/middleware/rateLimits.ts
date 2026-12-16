@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import { rateLimit, type RateLimitRequestHandler } from 'express-rate-limit';
 
 /**
@@ -14,6 +15,10 @@ export interface RateLimitConfig {
   codeCheck: number;
   /** everything else under /api/auth */
   general: number;
+  /** all other API calls, per logged-in user (not per IP) */
+  api: number;
+  /** image uploads, per logged-in user: each one costs Cloudinary storage and bandwidth */
+  uploads: number;
 }
 
 export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
@@ -22,12 +27,20 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   emailSend: 5,
   codeCheck: 10,
   general: 100,
+  api: 600,
+  uploads: 20,
 };
 
-function limiter(windowMs: number, limit: number): RateLimitRequestHandler {
+function limiter(
+  windowMs: number,
+  limit: number,
+  keyGenerator?: (req: Request) => string,
+): RateLimitRequestHandler {
   return rateLimit({
     windowMs,
     limit,
+    // Default key: the client IP. Per-user limiters pass their own key function.
+    ...(keyGenerator ? { keyGenerator } : {}),
     // Send the standard RateLimit / RateLimit-Policy headers so clients know when to retry.
     standardHeaders: 'draft-8',
     legacyHeaders: false,
@@ -45,5 +58,17 @@ export function createAuthRateLimiters(config: RateLimitConfig) {
     emailSend: limiter(config.windowMs, config.emailSend),
     codeCheck: limiter(config.windowMs, config.codeCheck),
     general: limiter(config.windowMs, config.general),
+  };
+}
+
+/**
+ * Limits for logged-in API routes, keyed by user id. These run AFTER requireAuth, so req.userId
+ * is set. Per user is fairer than per IP here: students on one campus network share an IP.
+ */
+export function createUserRateLimiters(config: RateLimitConfig) {
+  const byUser = (req: Request) => `user:${req.userId}`;
+  return {
+    api: limiter(config.windowMs, config.api, byUser),
+    uploads: limiter(config.windowMs, config.uploads, byUser),
   };
 }

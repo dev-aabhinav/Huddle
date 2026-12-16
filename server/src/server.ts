@@ -3,6 +3,7 @@ import { loadEnv } from './config/env.js';
 import { connectMongo, disconnectMongo } from './db/mongo.js';
 import { createLogger } from './lib/logger.js';
 import { createEmailSender } from './services/email/index.js';
+import { createMediaStore } from './services/media/index.js';
 import { createApp } from './app.js';
 
 /**
@@ -14,7 +15,12 @@ async function main() {
   const logger = createLogger({ level: env.LOG_LEVEL, pretty: env.NODE_ENV === 'development' });
   await connectMongo(env.MONGO_URL);
 
-  const app = createApp({ env, logger, email: createEmailSender(env, logger) });
+  const app = createApp({
+    env,
+    logger,
+    email: createEmailSender(env, logger),
+    media: createMediaStore(env),
+  });
   // We create the HTTP server ourselves (instead of app.listen) because Socket.IO (M5)
   // must attach to this same server object to share the port with the REST API.
   const server = http.createServer(app);

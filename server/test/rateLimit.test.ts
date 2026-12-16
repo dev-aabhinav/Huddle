@@ -8,7 +8,7 @@ afterAll(dropTestDb);
 
 describe('rate limiting on auth endpoints', () => {
   it('returns 429 RATE_LIMITED after the login limit, with standard RateLimit headers', async () => {
-    const { app } = createTestApp({ login: 3 });
+    const { app } = createTestApp({ rateLimits: { login: 3 } });
     const attempt = () =>
       request(app).post('/api/auth/login').send({ email: 'x@example.test', password: 'guess' });
 
@@ -20,7 +20,7 @@ describe('rate limiting on auth endpoints', () => {
   });
 
   it('limits email-sending endpoints separately', async () => {
-    const { app } = createTestApp({ emailSend: 2 });
+    const { app } = createTestApp({ rateLimits: { emailSend: 2 } });
     const send = () =>
       request(app).post('/api/auth/forgot-password').send({ email: 'x@example.test' });
     expect((await send()).status).toBe(202);

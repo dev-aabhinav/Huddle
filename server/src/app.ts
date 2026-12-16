@@ -7,20 +7,30 @@ import type { Env } from './config/env.js';
 import type { Logger } from './lib/logger.js';
 import { healthRouter } from './routes/health.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createUserRouter } from './routes/users.js';
+import { createFriendRouter } from './routes/friends.js';
+import { requireAuth } from './middleware/requireAuth.js';
 import { errorHandler, notFound } from './middleware/errors.js';
 import {
   createAuthRateLimiters,
+  createUserRateLimiters,
   DEFAULT_RATE_LIMITS,
   type RateLimitConfig,
 } from './middleware/rateLimits.js';
 import { createAuthService } from './services/auth.js';
+import { createUserService } from './services/users.js';
+import { createFriendService } from './services/friends.js';
 import type { EmailSender } from './services/email/index.js';
+import type { MediaStore } from './services/media/index.js';
+import { createImageUrls } from './services/media/urls.js';
 
 /** Everything the app needs from outside. Tests pass fakes (console email, silent logger, high limits). */
 export interface AppDeps {
   env: Env;
   logger: Logger;
   email: EmailSender;
+  /** null when Cloudinary is not configured: uploads then answer 503. */
+  media: MediaStore | null;
   rateLimits?: Partial<RateLimitConfig>;
 }
 
@@ -34,7 +44,7 @@ export interface AppDeps {
  * Middleware runs top to bottom, in the order of the app.use() calls, for every request.
  */
 export function createApp(deps: AppDeps) {
-  const { env, logger, email } = deps;
+  const { env, logger, email, media } = deps;
   const app = express();
 
   // Behind Render's / the load balancer's proxy, the real client IP is in X-Forwarded-For.
@@ -66,11 +76,22 @@ export function createApp(deps: AppDeps) {
   // Parse the Cookie header into req.cookies (needed for the refresh-token cookie).
   app.use(cookieParser());
 
-  const auth = createAuthService({ env, email });
-  const limits = createAuthRateLimiters({ ...DEFAULT_RATE_LIMITS, ...deps.rateLimits });
+  // Services are created once and shared by all requests.
+  const images = createImageUrls(env.CLOUDINARY_CLOUD_NAME);
+  const auth = createAuthService({ env, email, images, media, logger });
+  const users = createUserService({ images, media, logger });
+  const friends = createFriendService({ images, users });
+
+  const limitConfig = { ...DEFAULT_RATE_LIMITS, ...deps.rateLimits };
+  const authLimits = createAuthRateLimiters(limitConfig);
+  const userLimits = createUserRateLimiters(limitConfig);
+  // Every route below requires a valid access token, then counts against the user's budget.
+  const loggedIn = [requireAuth(env.JWT_ACCESS_SECRET), userLimits.api];
 
   app.use('/api/health', healthRouter);
-  app.use('/api/auth', createAuthRouter({ env, auth, limits }));
+  app.use('/api/auth', createAuthRouter({ env, auth, limits: authLimits }));
+  app.use('/api/users', ...loggedIn, createUserRouter({ users, friends, limits: userLimits }));
+  app.use('/api/friends', ...loggedIn, createFriendRouter({ friends }));
 
   // These two must come last: they only run if no route above handled the request.
   app.use(notFound);

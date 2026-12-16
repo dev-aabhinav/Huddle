@@ -6,6 +6,8 @@ import { createLogger } from '../../src/lib/logger.js';
 import type { RateLimitConfig } from '../../src/middleware/rateLimits.js';
 import { REFRESH_COOKIE } from '../../src/routes/auth.js';
 import { ConsoleEmailSender } from '../../src/services/email/index.js';
+import type { MediaStore } from '../../src/services/media/index.js';
+import { FakeMediaStore } from './fakeMedia.js';
 
 /** A complete, valid config for tests. Secrets are fake and only used inside tests. */
 export const testEnv = loadEnv({
@@ -15,23 +17,40 @@ export const testEnv = loadEnv({
   LOG_LEVEL: 'silent',
   JWT_ACCESS_SECRET: 'test-access-secret-0123456789abcdefghijklmnop',
   CODE_HASH_SECRET: 'test-code-secret-0123456789abcdefghijklmnopq',
+  // Fake Cloudinary account: only the cloud name is used, to build image URLs.
+  CLOUDINARY_CLOUD_NAME: 'huddle-test',
+  CLOUDINARY_API_KEY: 'fake-key',
+  CLOUDINARY_API_SECRET: 'fake-secret',
 });
 
 const silentLogger = createLogger({ level: 'silent' });
 
 /**
- * Fresh app with a console email outbox. Rate limits are set very high so ordinary tests never
- * hit them; rateLimit.test.ts passes low limits on purpose.
+ * Fresh app with a console email outbox and a fake media store. Rate limits are set very high so
+ * ordinary tests never hit them; rate-limit tests pass low limits on purpose. Pass
+ * `media: null` to simulate Cloudinary not being configured.
  */
-export function createTestApp(rateLimits: Partial<RateLimitConfig> = {}) {
+export function createTestApp(
+  options: { rateLimits?: Partial<RateLimitConfig>; media?: MediaStore | null } = {},
+) {
   const email = new ConsoleEmailSender(silentLogger);
+  const media = options.media === undefined ? new FakeMediaStore() : options.media;
   const app = createApp({
     env: testEnv,
     logger: silentLogger,
     email,
-    rateLimits: { login: 1000, emailSend: 1000, codeCheck: 1000, general: 1000, ...rateLimits },
+    media,
+    rateLimits: {
+      login: 1000,
+      emailSend: 1000,
+      codeCheck: 1000,
+      general: 1000,
+      api: 10_000,
+      uploads: 1000,
+      ...options.rateLimits,
+    },
   });
-  return { app, email };
+  return { app, email, media };
 }
 
 export type TestApp = ReturnType<typeof createTestApp>;
