@@ -1,0 +1,67 @@
+# Continuous integration: runs on every push to main and on every pull request.
+# If any step fails, the run goes red and the commit is flagged on GitHub.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# If a newer commit arrives on the same branch, cancel the older run instead of queueing it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Real MongoDB and Redis for the server tests, started next to the job, same as
+    # docker-compose.yml does locally. Tests reach them on localhost.
+    services:
+      mongo:
+        image: mongo:8.0
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+
+    env:
+      MONGO_URL_TEST: mongodb://localhost:27017
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # npm ci installs exactly what package-lock.json says (never updates it), so CI tests
+      # the same dependency versions that were committed.
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint -- --max-warnings 0
+
+      - name: Formatting
+        run: npm run format:check
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
