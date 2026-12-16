@@ -16,7 +16,7 @@ accepted, rejected or cancelled.
   array with `$addToSet` (no duplicates even if run twice); unfriending `$pull`s both. The two
   updates go in one `bulkWrite` (one round trip).
 - The array is capped at **1,000 friends** (`MAX_FRIENDS`), checked before accepting, so a user
-  document stays far below MongoDB's 16 MB document limit (1,000 ids ≈ 12 kB).
+  document stays far below MongoDB's 16 MB document limit (1,000 ids take about 17 kB in BSON).
 - A multikey index on `friends` supports "who has X as a friend" (used when deleting an account).
 - A `FriendRequest` document exists **only while the request is pending**. Accept, reject and
   cancel delete it. A unique index on `{ from, to }` stops duplicate requests, including two sent
