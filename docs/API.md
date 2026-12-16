@@ -127,7 +127,7 @@ list, deletes friend requests to and from them, and deletes their avatar image; 
 ## Users (`/api/users`) 🔒
 
 Every route needs login. Per-user limits: **600 requests / 15 min** across `/api/users` and
-`/api/friends`, and **20 uploads / hour**.
+`/api/friends`, and **20 uploads / 15 min**.
 
 A **user summary** is `{ id, name, username, avatar }`. Only verified accounts are visible; an
 unknown or unverified username gives `404 USER_NOT_FOUND`.
