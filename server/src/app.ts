@@ -9,6 +9,8 @@ import { healthRouter } from './routes/health.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createUserRouter } from './routes/users.js';
 import { createFriendRouter } from './routes/friends.js';
+import { createPostRouter } from './routes/posts.js';
+import { createStoryRouter } from './routes/stories.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { errorHandler, notFound } from './middleware/errors.js';
 import {
@@ -20,6 +22,8 @@ import {
 import { createAuthService } from './services/auth.js';
 import { createUserService } from './services/users.js';
 import { createFriendService } from './services/friends.js';
+import { createPostService } from './services/posts.js';
+import { createStoryService } from './services/stories.js';
 import type { EmailSender } from './services/email/index.js';
 import type { MediaStore } from './services/media/index.js';
 import { createImageUrls } from './services/media/urls.js';
@@ -81,6 +85,8 @@ export function createApp(deps: AppDeps) {
   const auth = createAuthService({ env, email, images, media, logger });
   const users = createUserService({ images, media, logger });
   const friends = createFriendService({ images, users });
+  const posts = createPostService({ images, media, logger, users });
+  const stories = createStoryService({ images, media, logger });
 
   const limitConfig = { ...DEFAULT_RATE_LIMITS, ...deps.rateLimits };
   const authLimits = createAuthRateLimiters(limitConfig);
@@ -90,8 +96,14 @@ export function createApp(deps: AppDeps) {
 
   app.use('/api/health', healthRouter);
   app.use('/api/auth', createAuthRouter({ env, auth, limits: authLimits }));
-  app.use('/api/users', ...loggedIn, createUserRouter({ users, friends, limits: userLimits }));
+  app.use(
+    '/api/users',
+    ...loggedIn,
+    createUserRouter({ users, friends, posts, limits: userLimits }),
+  );
   app.use('/api/friends', ...loggedIn, createFriendRouter({ friends }));
+  app.use('/api/posts', ...loggedIn, createPostRouter({ posts, limits: userLimits }));
+  app.use('/api/stories', ...loggedIn, createStoryRouter({ stories, limits: userLimits }));
 
   // These two must come last: they only run if no route above handled the request.
   app.use(notFound);

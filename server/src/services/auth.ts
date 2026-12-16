@@ -10,6 +10,7 @@ import {
 } from '../models/User.js';
 import { RefreshToken } from '../models/RefreshToken.js';
 import { FriendRequest } from '../models/FriendRequest.js';
+import { deleteUserContent } from './cleanup.js';
 import { VerificationCode } from '../models/VerificationCode.js';
 import type {
   ChangePasswordInput,
@@ -240,6 +241,8 @@ export function createAuthService(deps: {
       // and the user can simply try again (no orphaned sessions pointing at nobody).
       await RefreshToken.deleteMany({ user: user._id });
       await VerificationCode.deleteMany({ user: user._id });
+      // Posts, comments, likes, stories and their images.
+      await deleteUserContent(user._id, media, logger);
       // Remove them from every friend's list, and drop requests in either direction.
       await User.updateMany({ friends: user._id }, { $pull: { friends: user._id } });
       await FriendRequest.deleteMany({ $or: [{ from: user._id }, { to: user._id }] });
