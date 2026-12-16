@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { createApp } from '../src/app.js';
 import { connectTestDb, dropTestDb } from './helpers/db.js';
+import { createTestApp } from './helpers/app.js';
 import { disconnectMongo } from '../src/db/mongo.js';
 
-const app = createApp({ CLIENT_ORIGIN: 'http://localhost:5173' });
+const { app } = createTestApp();
 
 describe('health routes', () => {
   beforeAll(connectTestDb);
