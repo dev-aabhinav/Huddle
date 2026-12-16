@@ -1,0 +1,33 @@
+# Local development dependencies: MongoDB and Redis.
+#   Start:  docker compose up -d mongo redis      (or: npm run dev:deps)
+#   Stop:   docker compose down                   (add -v to also delete the data volumes)
+#
+# The API and frontend run on your machine with `npm run dev:server` / `npm run dev:client`
+# during development. M7 adds a second compose file that runs 2+ API instances behind a load
+# balancer to demonstrate the Socket.IO Redis adapter.
+services:
+  mongo:
+    image: mongo:8.0
+    ports:
+      - '27017:27017'
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # mongosh ships inside the official image; a ping succeeds once MongoDB accepts queries.
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping").ok']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  mongo-data:
