@@ -121,8 +121,9 @@ client does not try to refresh).
 ### `DELETE /api/auth/account` 🔒
 
 Body `{ password }`. Deletes the user, their sessions and codes, removes them from every friend
-list, deletes friend requests to and from them, and deletes their avatar image; clears the cookie.
-`204`; `400 WRONG_PASSWORD`. (Later milestones extend the cleanup to posts, chats and their media.)
+list, deletes friend requests to and from them, deletes their posts (with all comments and likes
+on them), their likes and comments on other posts (fixing those posts' counts), their stories, and
+all their images; clears the cookie. `204`; `400 WRONG_PASSWORD`. (M5 extends this to chats.)
 
 ## Users (`/api/users`) 🔒
 
@@ -168,6 +169,11 @@ Errors: `400 FILE_REQUIRED`, `415 UNSUPPORTED_IMAGE_TYPE`, `413 FILE_TOO_LARGE`,
 `400 INVALID_UPLOAD` (wrong field name, more than one file), `503 MEDIA_NOT_CONFIGURED` (server has
 no Cloudinary credentials), `429 RATE_LIMITED`.
 
+### `GET /api/users/:username/posts?limit=&cursor=`
+
+That user's posts, newest first, paginated (post shape below). `403 PROFILE_PRIVATE` if their
+privacy is `friends` and you are not a friend.
+
 ### `DELETE /api/users/me/avatar`
 
 Removes the avatar. `200 { user }` with `avatar: null`.
@@ -197,6 +203,71 @@ Notes:
   there are not enough. They never include you, your friends, or people with a pending request.
 - Users can have at most 1,000 friends ([ADR 0025](adr/0025-friendships-as-arrays.md)).
 
+## Posts (`/api/posts`) 🔒
+
+A **post** is `{ id, author: summary, text, images: [{ thumb, feed, full }], likeCount,
+commentCount, likedByMe, createdAt }`. Each image entry holds three URLs of the same picture
+(320 px square thumbnail, 1080 px wide, 2048 px wide).
+
+**Who can see a post:** its author, anyone if the author's privacy is `public`, otherwise the
+author's friends. A post you can't see answers `404 POST_NOT_FOUND`, as if it didn't exist.
+
+Lists are newest first except comments (oldest first). The cursor encodes `(createdAt, id)`, so
+posts created in the same millisecond are neither skipped nor repeated.
+
+### `GET /api/posts/feed?limit=&cursor=`
+
+Your posts and your friends' posts, newest first. `200 { items: [post], nextCursor }`.
+
+### `POST /api/posts`
+
+Either JSON `{ text }`, or `multipart/form-data` with a `text` field and up to **4** files in
+`images` (JPEG, PNG, WebP or GIF, ≤ 5 MB each, checked by content). `text` ≤ 2,000 characters
+(trimmed). Needs text or at least one image. Counts against the upload limit (20 / 15 min). `201 { post }`.
+
+Errors: `400 POST_EMPTY`, `400 TOO_MANY_FILES`, `413 FILE_TOO_LARGE`, `415 UNSUPPORTED_IMAGE_TYPE`,
+`502 UPLOAD_FAILED` (Cloudinary failed; images already uploaded for this post are deleted),
+`503 MEDIA_NOT_CONFIGURED` (images sent but no Cloudinary).
+
+### `GET /api/posts/:id`, `DELETE /api/posts/:id`
+
+`200 { post }`. Delete: author only (others `404`); removes its comments, likes and images. `204`.
+
+### `PUT /api/posts/:id/like`, `DELETE /api/posts/:id/like`
+
+Like / unlike. Both idempotent: liking twice counts once. `200 { likeCount, likedByMe }`.
+
+### Comments
+
+| Method | Path                                     | Body       | Success                                              | Errors                                     |
+| ------ | ---------------------------------------- | ---------- | ---------------------------------------------------- | ------------------------------------------ |
+| GET    | `/api/posts/:id/comments?limit=&cursor=` |            | `200 { items: [comment], nextCursor }`, oldest first |                                            |
+| POST   | `/api/posts/:id/comments`                | `{ text }` | `201 { comment }`                                    | `400` (empty, or > 500 chars)              |
+| DELETE | `/api/posts/:id/comments/:commentId`     |            | `204`                                                | `403 NOT_ALLOWED`, `404 COMMENT_NOT_FOUND` |
+
+A **comment** is `{ id, author: summary, text, createdAt }`. The comment's author or the post's
+author may delete it.
+
+## Stories (`/api/stories`) 🔒
+
+Stories last **24 hours** and are visible to **friends only**, whatever the privacy setting
+([ADR 0027](adr/0027-story-expiry.md)). An expired story disappears from every endpoint at once.
+
+A **story** is `{ id, image, caption, createdAt, expiresAt, seen }`, plus `viewCount` on your own
+stories only. `image` is one URL fitted inside 1080×1920.
+
+| Method | Path                       | Body                                                     | Success                                                | Errors                                                                |
+| ------ | -------------------------- | -------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------- |
+| GET    | `/api/stories`             |                                                          | `200 { items: [{ user, stories: [story], allSeen }] }` |                                                                       |
+| POST   | `/api/stories`             | multipart: file `image` (JPEG/PNG/WebP), `caption` ≤ 200 | `201 { story }`                                        | `400 FILE_REQUIRED`, `409 STORY_LIMIT` (20 live), `413`, `415`, `503` |
+| POST   | `/api/stories/:id/view`    |                                                          | `204` (marks seen; idempotent)                         | `404 STORY_NOT_FOUND`                                                 |
+| GET    | `/api/stories/:id/viewers` |                                                          | `200 { items: [summary] }` (author only)               | `404 STORY_NOT_FOUND`                                                 |
+| DELETE | `/api/stories/:id`         |                                                          | `204` (author only; image deleted)                     | `404 STORY_NOT_FOUND`                                                 |
+
+The tray (`GET /api/stories`) lists your own group first, then people with unseen stories, then
+people whose stories you've all seen; within each, most recent first. Stories inside a group are
+oldest first (the order they are played).
+
 ## Planned
 
-Posts, comments and stories (M3); chats and messages (M5); calls (M6).
+Chats and messages (M5); calls (M6).

@@ -52,7 +52,7 @@ flowchart LR
 | Config (`server/src/config/env.ts`) | validates environment variables at startup with Zod                   | **built (M0)**                     |
 | Auth                                | sign-up + OTP, login, refresh rotation, password flows                | planned (M1)                       |
 | Profiles, friends, media            | profiles, friend requests, search, Cloudinary uploads                 | planned (M2)                       |
-| Feed and stories                    | posts, likes, comments, stories with TTL                              | planned (M3)                       |
+| Feed and stories                    | posts, likes, comments, stories with expiry                           | built (M3)                         |
 | Frontend                            | React, routing, Redux Toolkit, pages                                  | **scaffold (M0)**; app in M4       |
 | Socket.IO server                    | chat, presence, receipts, notifications                               | planned (M5)                       |
 | Call signaling                      | WebRTC offer/answer/ICE relay, call state                             | planned (M6)                       |
@@ -86,7 +86,7 @@ Layers inside the API:
 | Service       | `services/auth.ts`, `services/tokens.ts` | no: plain functions, reusable from sockets (M5)  |
 | Model         | `models/User.ts`                         | no: schema, indexes                              |
 
-## 4. Data model (users, sessions, codes and friend requests built; the rest planned)
+## 4. Data model (users, sessions, codes, friends, posts, likes, comments and stories built; the rest planned)
 
 ```mermaid
 erDiagram
@@ -94,6 +94,8 @@ erDiagram
     USER ||--o{ VERIFICATION_CODE : has
     USER ||--o{ FRIEND_REQUEST : sends
     USER ||--o{ POST : writes
+    POST ||--o{ LIKE : has
+    USER ||--o{ LIKE : gives
     POST ||--o{ COMMENT : has
     USER ||--o{ STORY : posts
     CHAT ||--o{ MESSAGE : contains
@@ -140,10 +142,14 @@ erDiagram
     POST {
       ObjectId author
       string text
-      string[] imagePublicIds
-      ObjectId[] likes
-      int likeCount
-      int commentCount
+      string[] imagePublicIds "max 4"
+      int likeCount "counter (ADR 0026)"
+      int commentCount "counter"
+      date createdAt
+    }
+    LIKE {
+      ObjectId post
+      ObjectId user
       date createdAt
     }
     COMMENT {
@@ -155,8 +161,9 @@ erDiagram
     STORY {
       ObjectId author
       string imagePublicId
-      ObjectId[] viewers
-      date expiresAt "TTL index"
+      string caption
+      ObjectId[] viewers "friends only, so bounded"
+      date expiresAt "TTL 6 h after expiry (ADR 0027)"
     }
     CHAT {
       string type "direct | group"
@@ -191,23 +198,24 @@ erDiagram
     }
 ```
 
-Indexes, each tied to a query (users, refresh tokens, verification codes and friend requests are built; the rest are planned):
+Indexes, each tied to a query (chats, messages and notifications are planned; the rest are built):
 
-| Collection        | Index                                                                                 | Serves                                              |
-| ----------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| users             | `{ email: 1 }` unique, `{ username: 1 }` unique                                       | login, sign-up uniqueness, profile by username      |
-| users             | `{ searchTerms: 1 }` (multikey)                                                       | prefix search `^q` on any name word or username     |
-| users             | `{ friends: 1 }` (multikey)                                                           | "who has X as a friend" (account deletion cleanup)  |
-| users             | `{ unverifiedExpiresAt: 1 }` TTL                                                      | delete unverified sign-ups after 24 h               |
-| verificationcodes | `{ user: 1, purpose: 1 }` unique; `{ expiresAt: 1 }` TTL                              | one live code per purpose; cleanup                  |
-| refreshtokens     | `{ tokenHash: 1 }` unique; `{ expiresAt: 1 }` TTL                                     | refresh lookup; automatic cleanup                   |
-| friendrequests    | `{ from: 1, to: 1 }` unique; `{ to: 1, createdAt: -1 }`; `{ from: 1, createdAt: -1 }` | no duplicate requests; incoming list; outgoing list |
-| posts             | `{ author: 1, createdAt: -1, _id: -1 }`                                               | feed of friends' posts, cursor pagination           |
-| comments          | `{ post: 1, createdAt: -1, _id: -1 }`                                                 | comments under a post                               |
-| stories           | `{ expiresAt: 1 }` TTL (`expireAfterSeconds: 0`); `{ author: 1, createdAt: -1 }`      | expiry; stories of friends                          |
-| chats             | `{ 'members.user': 1, lastMessageAt: -1 }`                                            | chat list sorted by activity                        |
-| messages          | `{ chat: 1, seq: -1 }` unique; `{ sender: 1, clientMessageId: 1 }` unique             | history + catch-up; idempotent sends                |
-| notifications     | `{ user: 1, createdAt: -1 }`                                                          | notification list                                   |
+| Collection        | Index                                                                                 | Serves                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| users             | `{ email: 1 }` unique, `{ username: 1 }` unique                                       | login, sign-up uniqueness, profile by username                                                                                      |
+| users             | `{ searchTerms: 1 }` (multikey)                                                       | prefix search `^q` on any name word or username                                                                                     |
+| users             | `{ friends: 1 }` (multikey)                                                           | "who has X as a friend" (account deletion cleanup)                                                                                  |
+| users             | `{ unverifiedExpiresAt: 1 }` TTL                                                      | delete unverified sign-ups after 24 h                                                                                               |
+| verificationcodes | `{ user: 1, purpose: 1 }` unique; `{ expiresAt: 1 }` TTL                              | one live code per purpose; cleanup                                                                                                  |
+| refreshtokens     | `{ tokenHash: 1 }` unique; `{ expiresAt: 1 }` TTL                                     | refresh lookup; automatic cleanup                                                                                                   |
+| friendrequests    | `{ from: 1, to: 1 }` unique; `{ to: 1, createdAt: -1 }`; `{ from: 1, createdAt: -1 }` | no duplicate requests; incoming list; outgoing list                                                                                 |
+| posts             | `{ author: 1, createdAt: -1, _id: -1 }`                                               | feed (`author $in`, merged per author, no in-memory sort: [checked](../bench/results/2026-12-16-feed-query-plan.md)); profile posts |
+| likes             | `{ post: 1, user: 1 }` unique; `{ user: 1 }`                                          | one like per user; "did I like these posts?"; account cleanup                                                                       |
+| comments          | `{ post: 1, createdAt: 1, _id: 1 }`; `{ author: 1 }`                                  | comments under a post, oldest first; account cleanup                                                                                |
+| stories           | `{ expiresAt: 1 }` TTL (`expireAfterSeconds: 21600`); `{ author: 1, expiresAt: 1 }`   | safety-net expiry; live stories of me and friends                                                                                   |
+| chats             | `{ 'members.user': 1, lastMessageAt: -1 }`                                            | chat list sorted by activity                                                                                                        |
+| messages          | `{ chat: 1, seq: -1 }` unique; `{ sender: 1, clientMessageId: 1 }` unique             | history + catch-up; idempotent sends                                                                                                |
+| notifications     | `{ user: 1, createdAt: -1 }`                                                          | notification list                                                                                                                   |
 
 ### Friend request flow (built, M2; [ADR 0025](adr/0025-friendships-as-arrays.md))
 
@@ -236,6 +244,24 @@ sequenceDiagram
     A->>DB: save avatarPublicId
     A->>CL: destroy old public_id (best effort)
     A-->>C: user with avatar URLs (transforms in the URL)
+```
+
+### Story lifecycle (built, M3; [ADR 0027](adr/0027-story-expiry.md))
+
+```mermaid
+sequenceDiagram
+    participant U as Author
+    participant A as API
+    participant DB as MongoDB
+    participant CL as Cloudinary
+    participant SW as Sweeper (every 10 min, each instance)
+    U->>A: POST /api/stories (image)
+    A->>CL: upload (huddle/stories)
+    A->>DB: Story { expiresAt: now + 24 h }
+    Note over A,DB: every read filters expiresAt > now, so expiry is exact
+    SW->>DB: find expired; findOneAndDelete each (claim)
+    SW->>CL: destroy image of each claimed story
+    Note over DB: TTL index removes leftovers 6 h after expiry (safety net)
 ```
 
 ## 5. Auth flow (built, M1; [ADR 0010](adr/0010-jwt-auth.md), [ADR 0011](adr/0011-token-storage.md))

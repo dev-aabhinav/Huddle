@@ -1,6 +1,6 @@
 # Security
 
-> Version 2 (M2): authentication and account security, plus profiles, privacy and uploads. Extended in later milestones (uploads,
+> Version 3 (M3): authentication and account security, profiles, privacy, uploads, posts and stories. Extended in later milestones (uploads,
 > sockets, calls) and finished in M9.
 
 ## Threat model (what we defend against)
@@ -29,6 +29,10 @@
 | Private profile details leaking                           | `friends`-only profiles omit bio, friend count and friend list for non-friends (fields left out, not nulled); tested                                                                 |
 | Probing friend request ids                                | acting on someone else's request returns the same 404 as a missing one                                                                                                               |
 | Scraping / abuse by a logged-in user                      | per-user limit of 600 requests / 15 min on users and friends routes, keyed by user id                                                                                                |
+| Seeing posts or stories you shouldn't                     | one visibility rule per kind (posts: author, public, or friend; stories: author or friend), applied to every read, like, comment and view; hidden items answer 404                   |
+| Inflating like counts                                     | unique `{post, user}` index; the counter only moves when a like is really new; tested with 5 parallel likes                                                                          |
+| Deleting other people's posts, comments or stories        | ownership in the query filter (`{ _id, author: me }`); comment deletion allowed only to the comment's or the post's author; tested                                                   |
+| Storage abuse through posts and stories                   | 4 images per post, 20 live stories per user, shared 20-per-15-min upload limit                                                                                                       |
 | Missing security headers                                  | helmet                                                                                                                                                                               |
 
 ## Known limitations (accepted trade-offs)
@@ -52,6 +56,11 @@
 - **Friendship writes are two updates without a transaction**; a crash in between leaves a
   one-sided friendship that a retry repairs ([ADR 0025](adr/0025-friendships-as-arrays.md)).
 - **Avatar URLs are public** once known (Cloudinary delivery URLs need no login), like most social apps.
+
+- **Counters can drift by one** if the server crashes between a like/comment write and the
+  counter update (two writes, no transaction; [ADR 0026](adr/0026-feed-fan-out-on-read.md)).
+- **If the story sweeper is down for over 6 hours**, the TTL index removes expired stories without
+  deleting their images ([ADR 0027](adr/0027-story-expiry.md)).
 
 ## Reporting
 

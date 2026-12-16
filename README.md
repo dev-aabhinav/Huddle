@@ -4,8 +4,8 @@
 peer-to-peer video calls.** Built with MongoDB, Express, React and Node.js (TypeScript), Socket.IO
 and WebRTC.
 
-> **Status: M2 (profiles, friends and media) done.** API skeleton, health checks, account and session
-> security, profiles with privacy, avatars through Cloudinary, friends and user search, frontend scaffold, CI and all architecture decisions are in place. Features are being built milestone by milestone; this
+> **Status: M3 (feed and stories) done.** API skeleton, health checks, account and session
+> security, profiles with privacy, avatars through Cloudinary, friends and user search, a feed with images, likes and comments, 24-hour stories, frontend scaffold, CI and all architecture decisions are in place. Features are being built milestone by milestone; this
 > README lists only what exists. Live demo link: not deployed yet.
 
 [![CI](https://github.com/dev-aabhinav/huddle/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-aabhinav/huddle/actions/workflows/ci.yml)
@@ -16,7 +16,7 @@ and WebRTC.
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
 | Accounts: sign-up with email code, login, refresh rotation with reuse detection, logout (one/all devices), password reset/change, delete account, rate limits | **done (M1)**                 |
 | Profiles with privacy, avatars (Cloudinary, resized per use), friend requests, suggestions, user search                                                       | **done (M2)**                 |
-| Feed with images, likes, comments; 24-hour stories                                                                                                            | planned (M3)                  |
+| Feed with images, likes, comments; 24-hour stories with viewers                                                                                               | **done (M3)**                 |
 | React + Redux Toolkit frontend, dark mode                                                                                                                     | scaffold only (M0); app in M4 |
 | Real-time chat: 1:1 and groups, receipts, typing, presence, reconnect catch-up                                                                                | planned (M5)                  |
 | 1:1 video/audio calls over WebRTC                                                                                                                             | planned (M6)                  |
