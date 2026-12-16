@@ -1,0 +1,8 @@
+@import 'tailwindcss';
+
+/*
+ * Dark mode is driven by a "dark" class on <html> (not only by the OS setting), so the user
+ * can switch it from the UI in M4. This line tells Tailwind that the `dark:` prefix means
+ * "inside an element with class dark".
+ */
+@custom-variant dark (&:where(.dark, .dark *));

@@ -1,0 +1,21 @@
+{
+  // One config for the browser code, its tests and vite.config.ts.
+  // Vite (via esbuild/Rolldown) only strips types and never type-checks, so `npm run build`
+  // runs `tsc --noEmit` first; a type error therefore fails the build and CI.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    // "bundler" resolution: imports are resolved the way Vite resolves them
+    // (no .js extensions needed, unlike the server which runs directly in Node).
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "types": ["vite/client", "@testing-library/jest-dom/vitest"]
+  },
+  "include": ["src", "vite.config.ts"]
+}
