@@ -1,9 +1,28 @@
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
+import { pinoHttp } from 'pino-http';
 import type { Env } from './config/env.js';
+import type { Logger } from './lib/logger.js';
 import { healthRouter } from './routes/health.js';
+import { createAuthRouter } from './routes/auth.js';
 import { errorHandler, notFound } from './middleware/errors.js';
+import {
+  createAuthRateLimiters,
+  DEFAULT_RATE_LIMITS,
+  type RateLimitConfig,
+} from './middleware/rateLimits.js';
+import { createAuthService } from './services/auth.js';
+import type { EmailSender } from './services/email/index.js';
+
+/** Everything the app needs from outside. Tests pass fakes (console email, silent logger, high limits). */
+export interface AppDeps {
+  env: Env;
+  logger: Logger;
+  email: EmailSender;
+  rateLimits?: Partial<RateLimitConfig>;
+}
 
 /**
  * Build the Express application WITHOUT starting it.
@@ -14,13 +33,23 @@ import { errorHandler, notFound } from './middleware/errors.js';
  *
  * Middleware runs top to bottom, in the order of the app.use() calls, for every request.
  */
-export function createApp(env: Pick<Env, 'CLIENT_ORIGIN'>) {
+export function createApp(deps: AppDeps) {
+  const { env, logger, email } = deps;
   const app = express();
 
   // Behind Render's / the load balancer's proxy, the real client IP is in X-Forwarded-For.
-  // Trusting exactly one proxy hop makes req.ip correct (rate limiting in M1 depends on it)
+  // Trusting exactly one proxy hop makes req.ip correct (the rate limiters depend on it)
   // without letting clients spoof their IP by sending their own X-Forwarded-For header.
   app.set('trust proxy', 1);
+
+  // One structured log line per request (method, url, status, duration) with a request id.
+  // Health checks are polled constantly by the platform, so they are not logged.
+  app.use(
+    pinoHttp({
+      logger,
+      autoLogging: { ignore: (req) => req.url?.startsWith('/api/health') ?? false },
+    }),
+  );
 
   // helmet sets safe HTTP response headers (e.g. X-Content-Type-Options: nosniff).
   app.use(helmet());
@@ -34,7 +63,14 @@ export function createApp(env: Pick<Env, 'CLIENT_ORIGIN'>) {
   // a huge body to tie up memory and CPU.
   app.use(express.json({ limit: '100kb' }));
 
+  // Parse the Cookie header into req.cookies (needed for the refresh-token cookie).
+  app.use(cookieParser());
+
+  const auth = createAuthService({ env, email });
+  const limits = createAuthRateLimiters({ ...DEFAULT_RATE_LIMITS, ...deps.rateLimits });
+
   app.use('/api/health', healthRouter);
+  app.use('/api/auth', createAuthRouter({ env, auth, limits }));
 
   // These two must come last: they only run if no route above handled the request.
   app.use(notFound);
