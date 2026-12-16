@@ -1,0 +1,24 @@
+# Credits and licences
+
+## Code
+
+All application code in this repository was written for Huddle and is released under the
+[MIT licence](../LICENSE). No code was copied or adapted from other projects.
+
+Third-party libraries are used only as normal package dependencies, under their own licences
+(listed in each package's `LICENSE` inside `node_modules`). Main ones: Express, Mongoose, Zod,
+Helmet, cors, Socket.IO, React, Vite, Tailwind CSS, Redux Toolkit, Vitest, Testing Library,
+ESLint, Prettier (all MIT).
+
+## Images and assets
+
+| Asset                                            | Source                 | Licence         |
+| ------------------------------------------------ | ---------------------- | --------------- |
+| `client/public/favicon.svg` (two speech bubbles) | drawn for this project | MIT (this repo) |
+
+Seed data and demo avatars will use generated placeholders or images with a stated licence,
+added to this table when they are introduced.
+
+## Docker images
+
+`mongo` and `redis` official images from Docker Hub, used unmodified for local development and CI.

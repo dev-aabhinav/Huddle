@@ -1,0 +1,277 @@
+# Huddle architecture
+
+> **Version 1 (M0).** Describes the target design. Each section says what is **built** and what is
+> **planned** (with its milestone). Only the API skeleton and health checks exist so far.
+> Decisions are explained in the [ADRs](adr/README.md).
+
+## 1. Components
+
+```mermaid
+flowchart LR
+    subgraph Browser["Browser (React + Redux Toolkit)"]
+      UI[Pages and components]
+      Store[Redux store<br/>slices + RTK Query cache]
+      SockC[Socket.IO client]
+      RTC[RTCPeerConnection]
+    end
+
+    subgraph Vercel
+      Static[Static frontend files]
+      Rewrite["/api/* rewrite"]
+    end
+
+    subgraph API["Huddle API (Node.js, Express 5, Socket.IO)"]
+      REST[REST routes<br/>auth, users, friends, posts, stories, chats, calls]
+      WS[Socket.IO server<br/>chat, presence, receipts, notifications, call signaling]
+    end
+
+    Mongo[(MongoDB)]
+    Redis[(Redis<br/>pub/sub + presence)]
+    Cld[Cloudinary<br/>storage + CDN transforms]
+    Mail[Email provider]
+    TURN[STUN / TURN]
+    Peer[Other user's browser]
+
+    UI --> Store
+    Store -- "fetch /api/..." --> Rewrite --> REST
+    SockC <-- "WebSocket (JWT in handshake)" --> WS
+    REST --> Mongo
+    WS --> Mongo
+    WS <--> Redis
+    REST -- uploads --> Cld
+    UI -- "image URLs with transforms" --> Cld
+    REST --> Mail
+    RTC <-. "audio/video, peer to peer" .-> Peer
+    RTC -. "NAT traversal" .-> TURN
+```
+
+| Component                           | Role                                                                  | Status                             |
+| ----------------------------------- | --------------------------------------------------------------------- | ---------------------------------- |
+| Express app (`server/src/app.ts`)   | middleware pipeline, REST routes, error handling                      | **built (M0)**: health routes only |
+| Health checks                       | liveness `/api/health`, readiness `/api/health/ready` (pings MongoDB) | **built (M0)**                     |
+| Config (`server/src/config/env.ts`) | validates environment variables at startup with Zod                   | **built (M0)**                     |
+| Auth                                | sign-up + OTP, login, refresh rotation, password flows                | planned (M1)                       |
+| Profiles, friends, media            | profiles, friend requests, search, Cloudinary uploads                 | planned (M2)                       |
+| Feed and stories                    | posts, likes, comments, stories with TTL                              | planned (M3)                       |
+| Frontend                            | React, routing, Redux Toolkit, pages                                  | **scaffold (M0)**; app in M4       |
+| Socket.IO server                    | chat, presence, receipts, notifications                               | planned (M5)                       |
+| Call signaling                      | WebRTC offer/answer/ICE relay, call state                             | planned (M6)                       |
+| Redis adapter + load balancer       | multi-instance fan-out                                                | planned (M7)                       |
+
+## 2. Two communication layers
+
+|                    | REST (`/api/...`)                                          | Socket.IO                                                                |
+| ------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Used for           | loading and changing data: profile, feed, history, uploads | things that _just happened_: new message, typing, presence, call signals |
+| Auth               | `Authorization: Bearer <access token>`                     | access token in the handshake `auth` field, checked once on connect      |
+| Shape              | request → response                                         | events both ways, with acknowledgements                                  |
+| After a disconnect | —                                                          | client re-fetches missed data through REST                               |
+
+## 3. Request pipeline (built in M0)
+
+```mermaid
+flowchart LR
+    Req[HTTP request] --> H[helmet<br/>security headers] --> C[cors<br/>allow CLIENT_ORIGIN] --> J[express.json<br/>100 kB limit] --> R{route match?}
+    R -- "/api/health" --> HR[health router]
+    R -- no --> NF[notFound → 404 JSON]
+    HR -- throws --> EH[errorHandler → 500 JSON]
+```
+
+## 4. Data model (planned; indexes are part of the design)
+
+```mermaid
+erDiagram
+    USER ||--o{ REFRESH_TOKEN : has
+    USER ||--o{ FRIEND_REQUEST : sends
+    USER ||--o{ POST : writes
+    POST ||--o{ COMMENT : has
+    USER ||--o{ STORY : posts
+    CHAT ||--o{ MESSAGE : contains
+    USER }o--o{ CHAT : "member of"
+    USER ||--o{ NOTIFICATION : receives
+    USER ||--o{ CALL : "takes part in"
+
+    USER {
+      ObjectId _id
+      string email "unique"
+      string username "unique"
+      string passwordHash "argon2id"
+      string name
+      string bio
+      string avatarPublicId "Cloudinary"
+      string privacy "public | friends"
+      ObjectId[] friends
+      bool emailVerified
+      date lastSeenAt
+    }
+    REFRESH_TOKEN {
+      string tokenHash "SHA-256, unique"
+      ObjectId user
+      string family "one per login"
+      date usedAt
+      date expiresAt "TTL index"
+    }
+    FRIEND_REQUEST {
+      ObjectId from
+      ObjectId to
+      string status "pending | accepted | rejected | cancelled"
+    }
+    POST {
+      ObjectId author
+      string text
+      string[] imagePublicIds
+      ObjectId[] likes
+      int likeCount
+      int commentCount
+      date createdAt
+    }
+    COMMENT {
+      ObjectId post
+      ObjectId author
+      string text
+      date createdAt
+    }
+    STORY {
+      ObjectId author
+      string imagePublicId
+      ObjectId[] viewers
+      date expiresAt "TTL index"
+    }
+    CHAT {
+      string type "direct | group"
+      string name
+      object[] members "user, role, lastReadSeq, lastDeliveredSeq"
+      int lastSeq "atomic counter"
+      date lastMessageAt
+    }
+    MESSAGE {
+      ObjectId chat
+      int seq "per-chat order"
+      ObjectId sender
+      string clientMessageId "UUID from client"
+      string text
+      string imagePublicId
+      date createdAt
+    }
+    NOTIFICATION {
+      ObjectId user
+      string type
+      ObjectId actor
+      bool read
+      date createdAt
+    }
+    CALL {
+      ObjectId caller
+      ObjectId callee
+      string kind "audio | video"
+      string status "ringing | ongoing | ended | missed | declined | busy"
+      date startedAt
+      date endedAt
+    }
+```
+
+Planned indexes, each tied to a query:
+
+| Collection     | Index                                                                            | Serves                                    |
+| -------------- | -------------------------------------------------------------------------------- | ----------------------------------------- |
+| users          | `{ email: 1 }` unique, `{ username: 1 }` unique                                  | login, sign-up uniqueness                 |
+| refreshtokens  | `{ tokenHash: 1 }` unique; `{ expiresAt: 1 }` TTL                                | refresh lookup; automatic cleanup         |
+| friendrequests | `{ from: 1, to: 1 }` unique (pending); `{ to: 1, status: 1 }`                    | no duplicate requests; inbox              |
+| posts          | `{ author: 1, createdAt: -1, _id: -1 }`                                          | feed of friends' posts, cursor pagination |
+| comments       | `{ post: 1, createdAt: -1, _id: -1 }`                                            | comments under a post                     |
+| stories        | `{ expiresAt: 1 }` TTL (`expireAfterSeconds: 0`); `{ author: 1, createdAt: -1 }` | expiry; stories of friends                |
+| chats          | `{ 'members.user': 1, lastMessageAt: -1 }`                                       | chat list sorted by activity              |
+| messages       | `{ chat: 1, seq: -1 }` unique; `{ sender: 1, clientMessageId: 1 }` unique        | history + catch-up; idempotent sends      |
+| notifications  | `{ user: 1, createdAt: -1 }`                                                     | notification list                         |
+
+## 5. Auth flow (planned, M1; [ADR 0010](adr/0010-jwt-auth.md), [ADR 0011](adr/0011-token-storage.md))
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant V as Vercel (/api rewrite)
+    participant A as API
+    participant D as MongoDB
+    B->>V: POST /api/auth/login {email, password}
+    V->>A: forward
+    A->>D: find user, verify argon2id hash
+    A->>D: store SHA-256(refresh token), family, expiresAt
+    A-->>B: 200 {accessToken} + Set-Cookie refresh (httpOnly, SameSite=Lax, Path=/api/auth)
+    Note over B: access token kept in memory only
+    B->>A: GET /api/... Authorization: Bearer <access>
+    A-->>B: 401 when the access token has expired
+    B->>A: POST /api/auth/refresh (cookie sent automatically)
+    A->>D: find hash; reject if used (revoke family); mark used; store new one
+    A-->>B: 200 {new accessToken} + new refresh cookie
+    B->>A: retry original request
+```
+
+## 6. Message delivery (planned, M5; [ADR 0021](adr/0021-message-delivery-guarantees.md))
+
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant A as API (Socket.IO)
+    participant D as MongoDB
+    participant R as Recipient(s)
+    S->>S: clientMessageId = uuid(); show as "sending"
+    S->>A: message:send {chatId, clientMessageId, text}
+    A->>A: validate (Zod), check membership
+    A->>D: chats.findOneAndUpdate($inc lastSeq) → seq
+    A->>D: messages.insert {chat, seq, sender, clientMessageId}
+    Note over A,D: duplicate (sender, clientMessageId) → return the saved message
+    A-->>S: ack {ok, message: {_id, seq, createdAt}}
+    A->>R: message:new (room chat:<id>)
+    R-->>A: message:delivered {chatId, seq}
+    Note over S: no ack in time → resend with the SAME clientMessageId
+```
+
+## 7. WebRTC call setup (planned, M6; [ADR 0008](adr/0008-webrtc-p2p-video.md))
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant A as API (signaling)
+    participant E as Callee
+    C->>A: call:invite {calleeId, kind}
+    A->>E: call:incoming (all callee devices ring)
+    E->>A: call:accept
+    A->>C: call:accepted
+    C->>C: getUserMedia, createOffer, setLocalDescription
+    C->>A: call:offer {sdp}
+    A->>E: call:offer
+    E->>E: setRemoteDescription, getUserMedia, createAnswer
+    E->>A: call:answer {sdp}
+    A->>C: call:answer
+    par trickle ICE
+      C->>A: call:ice-candidate
+      A->>E: call:ice-candidate
+    and
+      E->>A: call:ice-candidate
+      A->>C: call:ice-candidate
+    end
+    C-->>E: media flows peer to peer (or via TURN relay)
+```
+
+## 8. Scaling across instances (planned, M7; [ADR 0007](adr/0007-redis-adapter-scaling.md))
+
+```mermaid
+flowchart LR
+    UA[User A] --> LB[Nginx load balancer<br/>sticky by IP]
+    UB[User B] --> LB
+    LB --> I1[API instance 1<br/>A's socket]
+    LB --> I2[API instance 2<br/>B's socket]
+    I1 -- "PUBLISH room event" --> RD[(Redis pub/sub)]
+    RD -- "deliver to subscribers" --> I2
+    I2 -- "message:new" --> UB
+```
+
+## 9. Repository map
+
+| Path      | Contents                                                                  |
+| --------- | ------------------------------------------------------------------------- |
+| `server/` | Express + Socket.IO API (TypeScript)                                      |
+| `client/` | React + Vite frontend (TypeScript)                                        |
+| `bench/`  | load-test and measurement scripts; `bench/results/` holds raw results     |
+| `deploy/` | Dockerfile, scaled Compose file, Nginx config                             |
+| `docs/`   | this file, API and socket references, ADRs, security, benchmarks, runbook |
