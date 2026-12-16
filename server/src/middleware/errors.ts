@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import { MulterError } from 'multer';
 import { ZodError } from 'zod';
 import { AppError } from '../lib/errors.js';
 
@@ -59,6 +60,18 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     res
       .status(413)
       .json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' } });
+    return;
+  }
+
+  if (err instanceof MulterError) {
+    // multer stops reading the upload as soon as a limit is crossed.
+    const tooLarge = err.code === 'LIMIT_FILE_SIZE';
+    res.status(tooLarge ? 413 : 400).json({
+      error: {
+        code: tooLarge ? 'FILE_TOO_LARGE' : 'INVALID_UPLOAD',
+        message: tooLarge ? 'Image must be 5 MB or smaller' : 'Invalid upload',
+      },
+    });
     return;
   }
 
