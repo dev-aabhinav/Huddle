@@ -11,6 +11,7 @@ import { createUserRouter } from './routes/users.js';
 import { createFriendRouter } from './routes/friends.js';
 import { createPostRouter } from './routes/posts.js';
 import { createStoryRouter } from './routes/stories.js';
+import { createCallRouter } from './routes/calls.js';
 import { createChatRouter } from './routes/chats.js';
 import { createNotificationRouter } from './routes/notifications.js';
 import { requireAuth } from './middleware/requireAuth.js';
@@ -26,6 +27,7 @@ import { createUserService } from './services/users.js';
 import { createFriendService } from './services/friends.js';
 import { createPostService } from './services/posts.js';
 import { createStoryService } from './services/stories.js';
+import { createCallService } from './services/calls.js';
 import { createChatService } from './services/chats.js';
 import { createNotificationService } from './services/notifications.js';
 import { createHub, type Hub } from './realtime/hub.js';
@@ -43,6 +45,8 @@ export interface AppDeps {
   rateLimits?: Partial<RateLimitConfig>;
   /** Shared with the Socket.IO server (server.ts). Defaults to a hub with no sockets attached. */
   hub?: Hub;
+  /** How long a call rings before it is missed (tests use a short one). */
+  callRingMs?: number;
 }
 
 /**
@@ -105,6 +109,13 @@ export function buildApp(deps: AppDeps) {
   const posts = createPostService({ images, media, logger, users, notifications });
   const stories = createStoryService({ images, media, logger });
   const chats = createChatService({ images, media, logger, hub, users });
+  const calls = createCallService({
+    images,
+    hub,
+    logger,
+    notifications,
+    ringMs: deps.callRingMs,
+  });
 
   const limitConfig = { ...DEFAULT_RATE_LIMITS, ...deps.rateLimits };
   const authLimits = createAuthRateLimiters(limitConfig);
@@ -124,10 +135,11 @@ export function buildApp(deps: AppDeps) {
   app.use('/api/stories', ...loggedIn, createStoryRouter({ stories, limits: userLimits }));
   app.use('/api/chats', ...loggedIn, createChatRouter({ chats, limits: userLimits }));
   app.use('/api/notifications', ...loggedIn, createNotificationRouter({ notifications }));
+  app.use('/api/calls', ...loggedIn, createCallRouter({ calls, env }));
 
   // These two must come last: they only run if no route above handled the request.
   app.use(notFound);
   app.use(errorHandler);
 
-  return { app, hub, chats, notifications };
+  return { app, hub, chats, calls, notifications };
 }

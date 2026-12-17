@@ -14,14 +14,17 @@ export type ClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
  * like server.ts. Socket tests need a real port because socket.io-client opens a real
  * WebSocket (Supertest's in-memory trick only works for plain HTTP requests).
  */
-export async function startRealtimeServer(options: { limits?: Partial<SocketLimits> } = {}) {
-  const t = createTestApp();
+export async function startRealtimeServer(
+  options: { limits?: Partial<SocketLimits>; callRingMs?: number } = {},
+) {
+  const t = createTestApp({ callRingMs: options.callRingMs });
   const server = http.createServer(t.app);
   const io = attachSocketServer(server, {
     env: testEnv,
     logger: createLogger({ level: 'silent' }),
     hub: t.hub,
     chats: t.chats,
+    calls: t.calls,
     presence: createMemoryPresence(),
     limits: options.limits,
   });
@@ -66,6 +69,7 @@ export async function startRealtimeServer(options: { limits?: Partial<SocketLimi
     },
     async close() {
       clients.forEach((c) => c.disconnect());
+      t.calls.close();
       await new Promise<void>((resolve) => io.close(() => resolve()));
     },
   };

@@ -11,6 +11,13 @@ import {
   sendMessageSchema,
   typingSchema,
 } from '../schemas/chats.js';
+import {
+  authRefreshSchema,
+  callIdSchema,
+  callInviteSchema,
+  callSignalSchema,
+} from '../schemas/calls.js';
+import type { CallService } from '../services/calls.js';
 import type { ChatService } from '../services/chats.js';
 import { verifyAccessTokenClaims } from '../services/tokens.js';
 import {
@@ -31,25 +38,36 @@ export interface SocketLimits {
   /** Messages one user may send per window (all their sockets together, on this instance). */
   messages: number;
   windowMs: number;
+  /**
+   * WebRTC signals (offer, answer, ICE candidates) one socket may relay per window. A call
+   * needs a few dozen; the cap stops the relay being used to flood the other person.
+   */
+  signals: number;
 }
 
-export const DEFAULT_SOCKET_LIMITS: SocketLimits = { messages: 30, windowMs: 10_000 };
+export const DEFAULT_SOCKET_LIMITS: SocketLimits = { messages: 30, windowMs: 10_000, signals: 200 };
 
 /**
  * Fixed-window counter per user, in memory. Like the REST limits (ADR 0010 notes), it resets
  * when the process restarts and is per instance; Redis can back it in M7 if needed.
  */
-function createMessageLimiter({ messages, windowMs }: SocketLimits) {
+function createWindowLimiter(max: number, windowMs: number) {
   const windows = new Map<string, { start: number; count: number }>();
-  return (userId: string): boolean => {
-    const now = Date.now();
-    const w = windows.get(userId);
-    if (!w || now - w.start >= windowMs) {
-      windows.set(userId, { start: now, count: 1 });
-      return true;
-    }
-    w.count += 1;
-    return w.count <= messages;
+  return {
+    allow(key: string): boolean {
+      const now = Date.now();
+      const w = windows.get(key);
+      if (!w || now - w.start >= windowMs) {
+        windows.set(key, { start: now, count: 1 });
+        return true;
+      }
+      w.count += 1;
+      return w.count <= max;
+    },
+    /** Forget a key (a socket that disconnected), so the map doesn't grow forever. */
+    forget(key: string) {
+      windows.delete(key);
+    },
   };
 }
 
@@ -80,12 +98,15 @@ export function attachSocketServer(
     logger: Logger;
     hub: Hub;
     chats: ChatService;
+    calls: CallService;
     presence: PresenceStore;
     limits?: Partial<SocketLimits>;
   },
 ): IoServer {
-  const { env, logger, hub, chats, presence } = deps;
-  const allowMessage = createMessageLimiter({ ...DEFAULT_SOCKET_LIMITS, ...deps.limits });
+  const { env, logger, hub, chats, calls, presence } = deps;
+  const limits = { ...DEFAULT_SOCKET_LIMITS, ...deps.limits };
+  const messageLimiter = createWindowLimiter(limits.messages, limits.windowMs);
+  const signalLimiter = createWindowLimiter(limits.signals, limits.windowMs);
 
   const io: IoServer = new Server(httpServer, {
     // Browsers on other origins may not open a socket here (same rule as the REST CORS setting).
@@ -107,15 +128,7 @@ export function attachSocketServer(
     try {
       const { userId, expiresAt } = verifyAccessTokenClaims(token, env.JWT_ACCESS_SECRET);
       socket.data.userId = userId;
-      // A socket can stay open for hours, but the token proving who it is lasts 15 minutes.
-      // Close it when the token expires; the client reconnects with a fresh token, and a user
-      // whose session was revoked can't get one, so they stop receiving messages.
-      const timer = setTimeout(
-        () => socket.disconnect(true),
-        Math.max(0, expiresAt.getTime() - Date.now()),
-      );
-      timer.unref();
-      socket.once('disconnect', () => clearTimeout(timer));
+      socket.data.expiresAt = expiresAt.getTime();
       next();
     } catch {
       next(new Error('TOKEN_INVALID'));
@@ -124,6 +137,20 @@ export function attachSocketServer(
 
   io.on('connection', (socket: HuddleSocket) => {
     const userId = socket.data.userId;
+
+    // A socket can stay open for hours, but the token proving who it is lasts 15 minutes. Close
+    // it when the token expires, unless the client sends a fresh one first (`auth:refresh`
+    // below). A user whose sessions were revoked can't get a fresh token, so they are cut off.
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    function scheduleExpiry() {
+      clearTimeout(expiryTimer);
+      expiryTimer = setTimeout(
+        () => socket.disconnect(true),
+        Math.max(0, socket.data.expiresAt - Date.now()),
+      );
+      expiryTimer.unref();
+    }
+    scheduleExpiry();
 
     // Joining rooms needs a database read. Handlers are registered synchronously below (so no
     // event that arrives meanwhile is dropped) and each waits for this promise first.
@@ -159,8 +186,24 @@ export function attachSocketServer(
       });
     }
 
+    // Swap in a fresh access token without reconnecting (no gap in chat, no dropped call).
+    on('auth:refresh', authRefreshSchema, async ({ token }) => {
+      let claims;
+      try {
+        claims = verifyAccessTokenClaims(token, env.JWT_ACCESS_SECRET);
+      } catch {
+        throw new AppError(401, 'TOKEN_INVALID', 'Token is invalid or expired');
+      }
+      // A token for someone else must never take over this connection.
+      if (claims.userId !== userId)
+        throw new AppError(403, 'WRONG_USER', 'Token is for another user');
+      socket.data.expiresAt = claims.expiresAt.getTime();
+      scheduleExpiry();
+      return { expiresAt: claims.expiresAt.toISOString() };
+    });
+
     on('message:send', sendMessageSchema, async ({ chatId, clientMessageId, text }) => {
-      if (!allowMessage(userId)) {
+      if (!messageLimiter.allow(userId)) {
         throw new AppError(429, 'RATE_LIMITED', 'You are sending messages too fast');
       }
       const { message } = await chats.send(userId, chatId, { clientMessageId, text });
@@ -201,7 +244,28 @@ export function attachSocketServer(
       return { items };
     });
 
+    // ---- calls (ADR 0008, ADR 0030): this server only relays setup messages ----------------
+
+    on('call:invite', callInviteSchema, async (input) => ({
+      call: await calls.invite(userId, socket.id, input),
+    }));
+    on('call:accept', callIdSchema, async ({ callId }) => calls.accept(userId, socket.id, callId));
+    on('call:decline', callIdSchema, async ({ callId }) => calls.decline(userId, callId));
+    on('call:hangup', callIdSchema, async ({ callId }) => calls.hangup(userId, callId));
+    on('call:signal', callSignalSchema, async ({ callId, data }) => {
+      if (!signalLimiter.allow(socket.id)) {
+        throw new AppError(429, 'RATE_LIMITED', 'Too many call signals');
+      }
+      await calls.signal(socket.id, callId, data);
+    });
+
     socket.on('disconnect', async () => {
+      clearTimeout(expiryTimer);
+      signalLimiter.forget(socket.id);
+      // A call this tab was in can't continue without it (ADR 0030).
+      calls
+        .socketGone(socket.id)
+        .catch((err: unknown) => logger.warn({ err, userId }, 'Ending calls on disconnect failed'));
       try {
         await ready;
         if (await presence.disconnect(userId, socket.id)) {

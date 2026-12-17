@@ -8,6 +8,7 @@ import { Notification } from '../models/Notification.js';
 import { Post } from '../models/Post.js';
 import { Story } from '../models/Story.js';
 import type { MediaStore } from './media/index.js';
+import { deleteCallsOf } from './calls.js';
 import { deleteChats } from './chats.js';
 import { destroyAll } from './posts.js';
 
@@ -18,7 +19,8 @@ import { destroyAll } from './posts.js';
  * 3. their stories;
  * 4. all those images in Cloudinary (best effort);
  * 5. (M5) their direct chats entirely, their messages in groups, their group memberships, and
- *    notifications they received or caused.
+ *    notifications they received or caused;
+ * 6. (M6) their call history.
  * Each step is safe to run again, so a failed deletion can simply be retried.
  */
 export async function deleteUserContent(
@@ -96,4 +98,6 @@ export async function deleteUserContent(
   );
   // 5c. Notifications.
   await Notification.deleteMany({ $or: [{ user: userId }, { actor: userId }] });
+  // 6. (M6) Call history, on both sides (like a direct chat with a deleted account).
+  await deleteCallsOf(userId);
 }

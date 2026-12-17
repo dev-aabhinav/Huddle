@@ -1,3 +1,4 @@
+import type { CallEndReason, CallView, SignalData } from '../services/calls.js';
 import type { ChatView, MessageView } from '../services/chats.js';
 import type { NotificationView } from '../services/notifications.js';
 
@@ -42,6 +43,20 @@ export interface ServerToClientEvents {
   'notification:new': (notification: NotificationView) => void;
   /** Your friend list or requests changed (request sent, accepted, removed...): refetch them. */
   'friends:changed': () => void;
+
+  // --- Calls (ADR 0008, ADR 0030) ---
+  /** Someone is calling you: sent to every one of your tabs/devices, so they all ring. */
+  'call:incoming': (call: CallView) => void;
+  /** The callee answered (sent to the calling tab only): create the WebRTC offer now. */
+  'call:accepted': (data: { callId: string }) => void;
+  /** The call is over (or, on your other tabs, was answered elsewhere): stop ringing / hang up. */
+  'call:ended': (data: {
+    callId: string;
+    status: CallView['status'];
+    reason: CallEndReason;
+  }) => void;
+  /** WebRTC setup data from the other side (SDP offer/answer or an ICE candidate). */
+  'call:signal': (data: { callId: string; data: SignalData }) => void;
 }
 
 /** Client → server. Functions with an `ack` parameter must be called with a callback. */
@@ -57,11 +72,34 @@ export interface ClientToServerEvents {
     data: { userIds: string[] },
     ack: (res: Ack<{ items: PresenceInfo[] }>) => void,
   ) => void;
+
+  /**
+   * A fresh access token for this connection, so it isn't closed when the old one expires
+   * (ADR 0029 amendment). Must be the same user.
+   */
+  'auth:refresh': (
+    data: { token: string },
+    ack?: (res: Ack<{ expiresAt: string }>) => void,
+  ) => void;
+
+  // --- Calls ---
+  'call:invite': (
+    data: { calleeId: string; kind: CallView['kind'] },
+    ack: (res: Ack<{ call: CallView }>) => void,
+  ) => void;
+  'call:accept': (data: { callId: string }, ack?: (res: Ack) => void) => void;
+  'call:decline': (data: { callId: string }, ack?: (res: Ack) => void) => void;
+  /** Caller cancelling while it rings, or either side hanging up. */
+  'call:hangup': (data: { callId: string }, ack?: (res: Ack) => void) => void;
+  /** Relayed as-is to the other device of an ongoing call. */
+  'call:signal': (data: { callId: string; data: SignalData }) => void;
 }
 
 /** Data Socket.IO keeps on each socket (set by the auth middleware). */
 export interface SocketData {
   userId: string;
+  /** When the access token this socket proved itself with expires (ms since 1970). */
+  expiresAt: number;
 }
 
 export const userRoom = (userId: string) => `user:${userId}`;

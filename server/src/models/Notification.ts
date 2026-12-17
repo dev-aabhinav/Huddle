@@ -5,6 +5,8 @@ export const NOTIFICATION_TYPES = [
   'friend_accepted',
   'post_liked',
   'post_commented',
+  // M6: a call to you ended without being answered (and you didn't decline it).
+  'call_missed',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

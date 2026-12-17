@@ -31,15 +31,20 @@ const silentLogger = createLogger({ level: 'silent' });
  * `media: null` to simulate Cloudinary not being configured.
  */
 export function createTestApp(
-  options: { rateLimits?: Partial<RateLimitConfig>; media?: MediaStore | null } = {},
+  options: {
+    rateLimits?: Partial<RateLimitConfig>;
+    media?: MediaStore | null;
+    callRingMs?: number;
+  } = {},
 ) {
   const email = new ConsoleEmailSender(silentLogger);
   const media = options.media === undefined ? new FakeMediaStore() : options.media;
-  const { app, hub, chats } = buildApp({
+  const { app, hub, chats, calls } = buildApp({
     env: testEnv,
     logger: silentLogger,
     email,
     media,
+    callRingMs: options.callRingMs,
     rateLimits: {
       login: 1000,
       emailSend: 1000,
@@ -50,7 +55,7 @@ export function createTestApp(
       ...options.rateLimits,
     },
   });
-  return { app, email, media, hub, chats };
+  return { app, email, media, hub, chats, calls };
 }
 
 export type TestApp = ReturnType<typeof createTestApp>;

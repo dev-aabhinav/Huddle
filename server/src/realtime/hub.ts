@@ -51,6 +51,39 @@ export function createHub() {
       io.in(userIds.map(userRoom)).socketsLeave(chatRoom(chatId));
     },
 
+    /** Emit to one socket (a call's other device). Works across instances with the Redis adapter. */
+    toSocket<E extends EventName>(socketId: string, event: E, ...args: Args<E>) {
+      io?.to(socketId).emit(event, ...args);
+    },
+
+    /** Emit to all of a user's sockets except one (the tab that answered a call). */
+    toUserExcept<E extends EventName>(
+      userId: string,
+      exceptSocketId: string,
+      event: E,
+      ...args: Args<E>
+    ) {
+      io?.to(userRoom(userId))
+        .except(exceptSocketId)
+        .emit(event, ...args);
+    },
+
+    /**
+     * Is this socket still connected (on any instance)? Every socket is automatically in a room
+     * named after its own id, so we ask for the sockets in that room. Used to spot calls whose
+     * device is gone, e.g. after a server crash left a call marked "ongoing".
+     */
+    async socketAlive(socketId: string): Promise<boolean> {
+      if (!io) return false;
+      return (await io.in(socketId).fetchSockets()).length > 0;
+    },
+
+    /** Does this user have at least one open socket (on any instance)? */
+    async userConnected(userId: string): Promise<boolean> {
+      if (!io) return false;
+      return (await io.in(userRoom(userId)).fetchSockets()).length > 0;
+    },
+
     /**
      * Close every socket of a user. Called when all their sessions are revoked (log out
      * everywhere, password change or reset, account deletion), so an open tab stops receiving

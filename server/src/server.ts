@@ -19,7 +19,7 @@ async function main() {
   await connectMongo(env.MONGO_URL);
 
   const media = createMediaStore(env);
-  const { app, hub, chats } = buildApp({
+  const { app, hub, chats, calls } = buildApp({
     env,
     logger,
     email: createEmailSender(env, logger),
@@ -35,6 +35,7 @@ async function main() {
     logger,
     hub,
     chats,
+    calls,
     presence: createMemoryPresence(),
   });
 
@@ -48,6 +49,7 @@ async function main() {
   const shutdown = (signal: string) => {
     logger.info(`${signal} received, shutting down`);
     stopSweeper();
+    calls.close();
     // io.close() disconnects every socket, then closes the HTTP server, which waits for
     // in-flight requests. (http's server.close() alone would wait forever: a WebSocket stays
     // open until someone closes it.) Clients reconnect on their own once we are back.
