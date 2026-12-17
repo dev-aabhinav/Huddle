@@ -69,6 +69,17 @@ const envSchema = z
     }),
     // How long the TURN username/password handed to a browser stays valid.
     TURN_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(3600),
+    // TURN through Cloudflare (production, ADR 0009): the API asks Cloudflare for short-lived
+    // credentials with this key's API token, so the token never reaches a browser. Use this OR
+    // the coturn pair above, not both.
+    CLOUDFLARE_TURN_KEY_ID: optionalValue,
+    CLOUDFLARE_TURN_API_TOKEN: optionalValue,
+
+    // --- Hosting (M8) ---
+    // How many proxies sit in front of the API and add to X-Forwarded-For. Express uses it to
+    // find the real client IP for rate limits. Too low: every user shares the proxy's IP (one
+    // budget for everyone). Too high: a client can fake its IP by sending the header itself.
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
   })
   // superRefine adds checks that involve more than one variable.
   .superRefine((env, ctx) => {
@@ -122,6 +133,20 @@ const envSchema = z
         code: 'custom',
         path: ['TURN_SECRET'],
         message: 'Set both TURN_URLS and TURN_SECRET, or neither',
+      });
+    }
+    if (Boolean(env.CLOUDFLARE_TURN_KEY_ID) !== Boolean(env.CLOUDFLARE_TURN_API_TOKEN)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CLOUDFLARE_TURN_API_TOKEN'],
+        message: 'Set both CLOUDFLARE_TURN_KEY_ID and CLOUDFLARE_TURN_API_TOKEN, or neither',
+      });
+    }
+    if (env.CLOUDFLARE_TURN_KEY_ID && env.TURN_URLS.length > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TURN_URLS'],
+        message: 'Choose one TURN setup: coturn (TURN_URLS + TURN_SECRET) or Cloudflare',
       });
     }
     // One secret per purpose: a leak of one must not compromise the other.

@@ -116,4 +116,20 @@ describe('loadEnv', () => {
     );
     expect(() => loadEnv({ ...valid, REDIS_URL: 'localhost:6379' })).toThrow(/REDIS_URL/);
   });
+
+  it('Cloudflare TURN needs both its variables and excludes coturn', () => {
+    const cf = { CLOUDFLARE_TURN_KEY_ID: 'key-id', CLOUDFLARE_TURN_API_TOKEN: 'token' };
+    expect(loadEnv({ ...valid, ...cf }).CLOUDFLARE_TURN_KEY_ID).toBe('key-id');
+    expect(() => loadEnv({ ...valid, CLOUDFLARE_TURN_KEY_ID: 'key-id' })).toThrow(
+      /CLOUDFLARE_TURN_API_TOKEN/,
+    );
+    const coturn = { TURN_URLS: 'turn:t.example.com:3478', TURN_SECRET: 'c'.repeat(32) };
+    expect(() => loadEnv({ ...valid, ...cf, ...coturn })).toThrow(/Choose one TURN setup/);
+  });
+
+  it('trusts one proxy hop by default; the count is configurable within 0-5', () => {
+    expect(loadEnv(valid).TRUST_PROXY_HOPS).toBe(1);
+    expect(loadEnv({ ...valid, TRUST_PROXY_HOPS: '2' }).TRUST_PROXY_HOPS).toBe(2);
+    expect(() => loadEnv({ ...valid, TRUST_PROXY_HOPS: '9' })).toThrow(/TRUST_PROXY_HOPS/);
+  });
 });

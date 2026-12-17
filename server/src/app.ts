@@ -12,6 +12,7 @@ import { createFriendRouter } from './routes/friends.js';
 import { createPostRouter } from './routes/posts.js';
 import { createStoryRouter } from './routes/stories.js';
 import { createCallRouter } from './routes/calls.js';
+import { createIceServerProvider } from './services/iceServers.js';
 import { createChatRouter } from './routes/chats.js';
 import { createNotificationRouter } from './routes/notifications.js';
 import { requireAuth } from './middleware/requireAuth.js';
@@ -74,10 +75,12 @@ export function buildApp(deps: AppDeps) {
   const hub = deps.hub ?? createHub();
   const app = express();
 
-  // Behind Render's / the load balancer's proxy, the real client IP is in X-Forwarded-For.
-  // Trusting exactly one proxy hop makes req.ip correct (the rate limiters depend on it)
-  // without letting clients spoof their IP by sending their own X-Forwarded-For header.
-  app.set('trust proxy', 1);
+  // Behind proxies (Nginx locally; Vercel and Render's load balancer in production) the real
+  // client IP is in X-Forwarded-For. Each proxy appends the address it received the request
+  // from, so the client is N entries from the right. Trusting exactly that many hops makes req.ip
+  // correct (the rate limiters depend on it) without letting a client fake its IP by sending its
+  // own X-Forwarded-For: anything further left is ignored. Default 1; see docs/DEPLOYMENT.md.
+  app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
   // One structured log line per request (method, url, status, duration) with a request id.
   // Health checks are polled constantly by the platform, so they are not logged.
@@ -138,7 +141,11 @@ export function buildApp(deps: AppDeps) {
   app.use('/api/stories', ...loggedIn, createStoryRouter({ stories, limits: userLimits }));
   app.use('/api/chats', ...loggedIn, createChatRouter({ chats, limits: userLimits }));
   app.use('/api/notifications', ...loggedIn, createNotificationRouter({ notifications }));
-  app.use('/api/calls', ...loggedIn, createCallRouter({ calls, env }));
+  app.use(
+    '/api/calls',
+    ...loggedIn,
+    createCallRouter({ calls, iceServers: createIceServerProvider(env, logger) }),
+  );
 
   // These two must come last: they only run if no route above handled the request.
   app.use(notFound);
