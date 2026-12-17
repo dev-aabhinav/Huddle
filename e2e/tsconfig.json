@@ -1,0 +1,14 @@
+{
+  // Type-checks the Playwright tests and config (Playwright itself only strips types).
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": [".", "../playwright.config.ts"]
+}

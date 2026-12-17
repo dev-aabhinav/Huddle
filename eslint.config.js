@@ -8,7 +8,16 @@ import prettier from 'eslint-config-prettier';
 import globals from 'globals';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/coverage/**', '**/node_modules/**', 'bench/results/**'] },
+  {
+    ignores: [
+      '**/dist/**',
+      '**/coverage/**',
+      '**/node_modules/**',
+      'bench/results/**',
+      'playwright-report/**',
+      'test-results/**',
+    ],
+  },
 
   // Baseline rules for all JS/TS: likely bugs (unused variables, unreachable code, ...).
   js.configs.recommended,
@@ -16,7 +25,7 @@ export default tseslint.config(
 
   // Server and tooling: Node.js globals (process, Buffer, ...).
   {
-    files: ['server/**/*.ts', 'bench/**/*.{js,ts}', '*.js'],
+    files: ['server/**/*.ts', 'bench/**/*.{js,ts,mts}', 'e2e/**/*.ts', '*.{js,ts}'],
     languageOptions: { globals: globals.node },
   },
 
