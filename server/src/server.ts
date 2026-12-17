@@ -5,7 +5,9 @@ import { createLogger } from './lib/logger.js';
 import { createEmailSender } from './services/email/index.js';
 import { createMediaStore } from './services/media/index.js';
 import { startStorySweeper } from './services/stories.js';
-import { createApp } from './app.js';
+import { buildApp } from './app.js';
+import { attachSocketServer } from './realtime/socket.js';
+import { createMemoryPresence } from './realtime/presence.js';
 
 /**
  * Process entry point: validate config, connect to the database, start listening,
@@ -17,12 +19,24 @@ async function main() {
   await connectMongo(env.MONGO_URL);
 
   const media = createMediaStore(env);
-  const app = createApp({ env, logger, email: createEmailSender(env, logger), media });
+  const { app, hub, chats } = buildApp({
+    env,
+    logger,
+    email: createEmailSender(env, logger),
+    media,
+  });
   // Every 10 minutes, delete expired stories together with their images (ADR 0027).
   const stopSweeper = startStorySweeper(media, logger);
-  // We create the HTTP server ourselves (instead of app.listen) because Socket.IO (M5)
-  // must attach to this same server object to share the port with the REST API.
+  // We create the HTTP server ourselves (instead of app.listen) because Socket.IO must attach to
+  // this same server object to share the port with the REST API.
   const server = http.createServer(app);
+  const io = attachSocketServer(server, {
+    env,
+    logger,
+    hub,
+    chats,
+    presence: createMemoryPresence(),
+  });
 
   server.listen(env.PORT, () => {
     logger.info(`Huddle API listening on port ${env.PORT} (${env.NODE_ENV})`);
@@ -34,7 +48,10 @@ async function main() {
   const shutdown = (signal: string) => {
     logger.info(`${signal} received, shutting down`);
     stopSweeper();
-    server.close(async () => {
+    // io.close() disconnects every socket, then closes the HTTP server, which waits for
+    // in-flight requests. (http's server.close() alone would wait forever: a WebSocket stays
+    // open until someone closes it.) Clients reconnect on their own once we are back.
+    void io.close(async () => {
       await disconnectMongo();
       process.exit(0);
     });

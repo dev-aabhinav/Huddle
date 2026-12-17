@@ -37,6 +37,17 @@ export function signAccessToken(userId: string, secret: string): string {
 
 /** Returns the user id, or throws if the token is forged, expired or meant for something else. */
 export function verifyAccessToken(token: string, secret: string): string {
+  return verifyAccessTokenClaims(token, secret).userId;
+}
+
+/**
+ * Same checks, also returning when the token expires. The socket server uses the expiry to close
+ * a connection when its token runs out (a socket stays open for hours; the token lasts 15 minutes).
+ */
+export function verifyAccessTokenClaims(
+  token: string,
+  secret: string,
+): { userId: string; expiresAt: Date } {
   const payload = jwt.verify(token, secret, {
     // Pin the algorithm. Never let the token's own header choose it: that is how "alg: none"
     // and algorithm-confusion attacks forge tokens.
@@ -44,10 +55,11 @@ export function verifyAccessToken(token: string, secret: string): string {
     issuer: ISSUER,
     audience: AUDIENCE,
   });
-  if (typeof payload === 'string' || !payload.sub) {
-    throw new Error('Access token has no subject');
+  if (typeof payload === 'string' || !payload.sub || !payload.exp) {
+    throw new Error('Access token has no subject or expiry');
   }
-  return payload.sub;
+  // exp is in seconds since 1970 (JWT standard); Date wants milliseconds.
+  return { userId: payload.sub, expiresAt: new Date(payload.exp * 1000) };
 }
 
 // ---------------------------------------------------------------------------------------------

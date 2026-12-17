@@ -1,10 +1,14 @@
 import type { Types } from 'mongoose';
 import type { Logger } from '../lib/logger.js';
+import { Chat } from '../models/Chat.js';
 import { Comment } from '../models/Comment.js';
 import { Like } from '../models/Like.js';
+import { Message } from '../models/Message.js';
+import { Notification } from '../models/Notification.js';
 import { Post } from '../models/Post.js';
 import { Story } from '../models/Story.js';
 import type { MediaStore } from './media/index.js';
+import { deleteChats } from './chats.js';
 import { destroyAll } from './posts.js';
 
 /**
@@ -12,7 +16,9 @@ import { destroyAll } from './posts.js';
  * 1. their posts, with all comments and likes on them;
  * 2. their likes and comments on other people's posts, fixing those posts' counters;
  * 3. their stories;
- * 4. all those images in Cloudinary (best effort).
+ * 4. all those images in Cloudinary (best effort);
+ * 5. (M5) their direct chats entirely, their messages in groups, their group memberships, and
+ *    notifications they received or caused.
  * Each step is safe to run again, so a failed deletion can simply be retried.
  */
 export async function deleteUserContent(
@@ -58,4 +64,33 @@ export async function deleteUserContent(
     [...posts.flatMap((p) => p.imagePublicIds), ...stories.map((s) => s.imagePublicId)],
     logger,
   );
+
+  // 5a. Direct chats: a conversation with a deleted account is removed for both people.
+  const direct = await Chat.find({ type: 'direct', 'members.user': userId }).select('_id').lean();
+  await deleteChats(
+    direct.map((c) => c._id),
+    media,
+    logger,
+  );
+  // 5b. Groups: their messages go, then they leave. Groups left empty are deleted.
+  const ownMessages = await Message.find({ sender: userId, imagePublicId: { $ne: null } })
+    .select('imagePublicId')
+    .lean();
+  await Message.deleteMany({ sender: userId });
+  await destroyAll(
+    media,
+    ownMessages.flatMap((m) => (m.imagePublicId ? [m.imagePublicId] : [])),
+    logger,
+  );
+  await Chat.updateMany({ 'members.user': userId }, { $pull: { members: { user: userId } } });
+  const empty = await Chat.find({ type: 'group', members: { $size: 0 } })
+    .select('_id')
+    .lean();
+  await deleteChats(
+    empty.map((c) => c._id),
+    media,
+    logger,
+  );
+  // 5c. Notifications.
+  await Notification.deleteMany({ $or: [{ user: userId }, { actor: userId }] });
 }

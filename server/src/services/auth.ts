@@ -23,6 +23,7 @@ import { consumeCode, issueCode } from './codes.js';
 import type { EmailMessage, EmailSender } from './email/index.js';
 import { passwordResetEmail, verificationEmail } from './email/templates.js';
 import type { MediaStore } from './media/index.js';
+import type { Hub } from '../realtime/hub.js';
 import type { ImageUrls } from './media/urls.js';
 import type { Logger } from '../lib/logger.js';
 import { getDummyHash, hashPassword, verifyPassword } from './password.js';
@@ -61,8 +62,19 @@ export function createAuthService(deps: {
   images: ImageUrls;
   media: MediaStore | null;
   logger: Logger;
+  /** Closes a user's open sockets when all their sessions are revoked (M5). */
+  hub: Hub;
 }) {
-  const { env, email, images, media, logger } = deps;
+  const { env, email, images, media, logger, hub } = deps;
+
+  /**
+   * Revoke every refresh token AND close every open socket. Without the second step, a tab that
+   * is already connected would keep receiving chat messages until its access token expired.
+   */
+  async function endAllSessions(userId: string): Promise<void> {
+    await revokeAllRefreshTokens(userId);
+    hub.disconnectUser(userId);
+  }
 
   async function sendEmail(message: EmailMessage): Promise<void> {
     try {
@@ -185,7 +197,7 @@ export function createAuthService(deps: {
 
     logout: (rawRefreshToken: string) => revokeRefreshToken(rawRefreshToken),
 
-    logoutAll: (userId: string) => revokeAllRefreshTokens(userId),
+    logoutAll: (userId: string) => endAllSessions(userId),
 
     /** Always "succeeds" from the caller's point of view, whether or not the email exists. */
     async forgotPassword(emailAddress: string): Promise<void> {
@@ -206,7 +218,7 @@ export function createAuthService(deps: {
       user.passwordChangedAt = new Date();
       await user.save();
       // Whoever may have had access (the reason people reset passwords) is kicked out.
-      await revokeAllRefreshTokens(user._id.toString());
+      await endAllSessions(user._id.toString());
     },
 
     /** Change password while logged in. Other devices are logged out; this one gets a new session. */
@@ -219,7 +231,8 @@ export function createAuthService(deps: {
       user.passwordHash = await hashPassword(input.newPassword);
       user.passwordChangedAt = new Date();
       await user.save();
-      await revokeAllRefreshTokens(userId);
+      // This tab's socket closes too; the web app reconnects with the new token straight away.
+      await endAllSessions(userId);
       return startSession(user);
     },
 
@@ -229,8 +242,8 @@ export function createAuthService(deps: {
 
     /**
      * Permanently delete the account. Requires the password again, so a stolen (still valid)
-     * access token alone cannot destroy an account. Later milestones extend the cleanup to
-     * posts, chats and messages.
+     * access token alone cannot destroy an account. Everything they created goes too
+     * (services/cleanup.ts).
      */
     async deleteAccount(userId: string, password: string): Promise<void> {
       const user = await loadUserWithPassword(userId);
@@ -254,6 +267,7 @@ export function createAuthService(deps: {
         });
       }
       await User.deleteOne({ _id: user._id });
+      hub.disconnectUser(user._id.toString());
     },
   };
 }

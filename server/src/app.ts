@@ -11,6 +11,8 @@ import { createUserRouter } from './routes/users.js';
 import { createFriendRouter } from './routes/friends.js';
 import { createPostRouter } from './routes/posts.js';
 import { createStoryRouter } from './routes/stories.js';
+import { createChatRouter } from './routes/chats.js';
+import { createNotificationRouter } from './routes/notifications.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { errorHandler, notFound } from './middleware/errors.js';
 import {
@@ -24,6 +26,9 @@ import { createUserService } from './services/users.js';
 import { createFriendService } from './services/friends.js';
 import { createPostService } from './services/posts.js';
 import { createStoryService } from './services/stories.js';
+import { createChatService } from './services/chats.js';
+import { createNotificationService } from './services/notifications.js';
+import { createHub, type Hub } from './realtime/hub.js';
 import type { EmailSender } from './services/email/index.js';
 import type { MediaStore } from './services/media/index.js';
 import { createImageUrls } from './services/media/urls.js';
@@ -36,6 +41,8 @@ export interface AppDeps {
   /** null when Cloudinary is not configured: uploads then answer 503. */
   media: MediaStore | null;
   rateLimits?: Partial<RateLimitConfig>;
+  /** Shared with the Socket.IO server (server.ts). Defaults to a hub with no sockets attached. */
+  hub?: Hub;
 }
 
 /**
@@ -48,7 +55,16 @@ export interface AppDeps {
  * Middleware runs top to bottom, in the order of the app.use() calls, for every request.
  */
 export function createApp(deps: AppDeps) {
+  return buildApp(deps).app;
+}
+
+/**
+ * Like createApp, but also returns the services, so server.ts can give the Socket.IO server the
+ * same chat service and hub the REST routes use (one source of truth, one set of rooms).
+ */
+export function buildApp(deps: AppDeps) {
   const { env, logger, email, media } = deps;
+  const hub = deps.hub ?? createHub();
   const app = express();
 
   // Behind Render's / the load balancer's proxy, the real client IP is in X-Forwarded-For.
@@ -82,11 +98,13 @@ export function createApp(deps: AppDeps) {
 
   // Services are created once and shared by all requests.
   const images = createImageUrls(env.CLOUDINARY_CLOUD_NAME);
-  const auth = createAuthService({ env, email, images, media, logger });
+  const notifications = createNotificationService({ images, hub, logger });
+  const auth = createAuthService({ env, email, images, media, logger, hub });
   const users = createUserService({ images, media, logger });
-  const friends = createFriendService({ images, users });
-  const posts = createPostService({ images, media, logger, users });
+  const friends = createFriendService({ images, users, hub, notifications });
+  const posts = createPostService({ images, media, logger, users, notifications });
   const stories = createStoryService({ images, media, logger });
+  const chats = createChatService({ images, media, logger, hub, users });
 
   const limitConfig = { ...DEFAULT_RATE_LIMITS, ...deps.rateLimits };
   const authLimits = createAuthRateLimiters(limitConfig);
@@ -104,10 +122,12 @@ export function createApp(deps: AppDeps) {
   app.use('/api/friends', ...loggedIn, createFriendRouter({ friends }));
   app.use('/api/posts', ...loggedIn, createPostRouter({ posts, limits: userLimits }));
   app.use('/api/stories', ...loggedIn, createStoryRouter({ stories, limits: userLimits }));
+  app.use('/api/chats', ...loggedIn, createChatRouter({ chats, limits: userLimits }));
+  app.use('/api/notifications', ...loggedIn, createNotificationRouter({ notifications }));
 
   // These two must come last: they only run if no route above handled the request.
   app.use(notFound);
   app.use(errorHandler);
 
-  return app;
+  return { app, hub, chats, notifications };
 }

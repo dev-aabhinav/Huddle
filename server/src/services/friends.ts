@@ -4,7 +4,9 @@ import { AppError, badRequest, conflict, notFoundError } from '../lib/errors.js'
 import { decodeCursor, toPage } from '../lib/cursor.js';
 import { FriendRequest } from '../models/FriendRequest.js';
 import { MAX_FRIENDS, SUMMARY_FIELDS, User, toUserSummary, type UserDoc } from '../models/User.js';
+import type { Hub } from '../realtime/hub.js';
 import type { ImageUrls } from './media/urls.js';
+import type { NotificationService } from './notifications.js';
 import { canSeeDetails, type UserService } from './users.js';
 
 const DUPLICATE_KEY = 11000;
@@ -40,8 +42,24 @@ function assertBelowFriendLimit(...users: UserDoc[]): void {
   }
 }
 
-export function createFriendService(deps: { images: ImageUrls; users: UserService }) {
-  const { images, users } = deps;
+export function createFriendService(deps: {
+  images: ImageUrls;
+  users: UserService;
+  hub: Hub;
+  notifications: NotificationService;
+}) {
+  const { images, users, hub, notifications } = deps;
+
+  /**
+   * Both people's friend lists or request lists just changed: tell their open tabs to refetch
+   * (replaces the 60-second polling the web app used in M4).
+   */
+  function friendsChanged(...userIds: (string | Types.ObjectId)[]) {
+    hub.toUsers(
+      userIds.map((id) => id.toString()),
+      'friends:changed',
+    );
+  }
 
   async function loadMe(userId: string): Promise<UserDoc> {
     const me = await User.findById(userId);
@@ -124,11 +142,16 @@ export function createFriendService(deps: { images: ImageUrls; users: UserServic
       const reverse = await FriendRequest.findOne({ from: target._id, to: me._id });
       if (reverse) {
         await makeFriends(me._id, target._id);
+        friendsChanged(me._id, target._id);
+        // They asked first, so for them this is "your request was accepted".
+        await notifications.notify({ user: target._id, type: 'friend_accepted', actor: me._id });
         return { status: 'friends' as const, user: toUserSummary(target, images) };
       }
 
       try {
         const request = await FriendRequest.create({ from: me._id, to: target._id });
+        friendsChanged(me._id, target._id);
+        await notifications.notify({ user: target._id, type: 'friend_request', actor: me._id });
         return {
           status: 'pending' as const,
           request: {
@@ -157,6 +180,8 @@ export function createFriendService(deps: { images: ImageUrls; users: UserServic
       }
       assertBelowFriendLimit(me, sender);
       await makeFriends(me._id, sender._id);
+      friendsChanged(me._id, sender._id);
+      await notifications.notify({ user: sender._id, type: 'friend_accepted', actor: me._id });
       return { user: toUserSummary(sender, images) };
     },
 
@@ -167,11 +192,13 @@ export function createFriendService(deps: { images: ImageUrls; users: UserServic
     async reject(userId: string, requestId: string): Promise<void> {
       const deleted = await FriendRequest.findOneAndDelete({ _id: requestId, to: userId });
       if (!deleted) throw notFoundError('REQUEST_NOT_FOUND', 'Friend request not found');
+      friendsChanged(deleted.from, deleted.to);
     },
 
     async cancel(userId: string, requestId: string): Promise<void> {
       const deleted = await FriendRequest.findOneAndDelete({ _id: requestId, from: userId });
       if (!deleted) throw notFoundError('REQUEST_NOT_FOUND', 'Friend request not found');
+      friendsChanged(deleted.from, deleted.to);
     },
 
     /** Unfriend: remove each from the other's list. Idempotent: unfriending a non-friend is a no-op. */
@@ -180,6 +207,7 @@ export function createFriendService(deps: { images: ImageUrls; users: UserServic
         { updateOne: { filter: { _id: userId }, update: { $pull: { friends: otherId } } } },
         { updateOne: { filter: { _id: otherId }, update: { $pull: { friends: userId } } } },
       ]);
+      friendsChanged(userId, otherId);
     },
 
     /**

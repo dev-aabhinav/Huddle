@@ -16,6 +16,7 @@ import {
 import { timeCursor } from '../schemas/posts.js';
 import type { MediaStore } from './media/index.js';
 import type { ImageUrls, PostImageUrls } from './media/urls.js';
+import type { NotificationService } from './notifications.js';
 import { canSeeDetails, type UserService } from './users.js';
 
 const DUPLICATE_KEY = 11000;
@@ -88,8 +89,9 @@ export function createPostService(deps: {
   media: MediaStore | null;
   logger: Logger;
   users: UserService;
+  notifications: NotificationService;
 }) {
-  const { images, media, logger, users } = deps;
+  const { images, media, logger, users, notifications } = deps;
 
   async function loadMe(userId: string): Promise<UserDoc> {
     const me = await User.findById(userId);
@@ -221,6 +223,13 @@ export function createPostService(deps: {
       try {
         await Like.create({ post: post._id, user: userId });
         await Post.updateOne({ _id: post._id }, { $inc: { likeCount: 1 } });
+        // Only for a NEW like (a duplicate throws above and skips this).
+        await notifications.notify({
+          user: post.author,
+          type: 'post_liked',
+          actor: userId,
+          post: post._id,
+        });
       } catch (err) {
         if (!(err instanceof mongoose.mongo.MongoServerError && err.code === DUPLICATE_KEY)) {
           throw err;
@@ -261,6 +270,12 @@ export function createPostService(deps: {
       const me = await loadMe(userId);
       const comment = await Comment.create({ post: post._id, author: me._id, text });
       await Post.updateOne({ _id: post._id }, { $inc: { commentCount: 1 } });
+      await notifications.notify({
+        user: post.author,
+        type: 'post_commented',
+        actor: me._id,
+        post: post._id,
+      });
       return toCommentView({ ...comment.toObject(), author: me });
     },
 
