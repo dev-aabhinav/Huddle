@@ -3,6 +3,8 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router';
 import { useAppSelector } from '../app/hooks';
 import { useLogoutMutation } from '../api/authApi';
 import { useGetIncomingRequestsQuery } from '../api/friendsApi';
+import { useGetChatsInfiniteQuery, useGetUnreadNotificationCountQuery } from '../api/chatsApi';
+import { unreadCount } from '../realtime/cache';
 import { Avatar } from './Avatar';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -16,9 +18,16 @@ export function Layout() {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [logout] = useLogoutMutation();
-  // Polling every 60 s keeps the badge roughly current until real-time notifications (M5).
-  const { data: incoming } = useGetIncomingRequestsQuery(undefined, { pollingInterval: 60_000 });
+  // No polling: socket events (friends:changed, notification:new, message:new) update or
+  // invalidate these caches the moment something happens (realtime/realtime.ts).
+  const { data: incoming } = useGetIncomingRequestsQuery();
   const pending = incoming?.items.length ?? 0;
+  const { data: notificationCount } = useGetUnreadNotificationCountQuery();
+  const { data: chats } = useGetChatsInfiniteQuery();
+  // Unread across the chats loaded so far (the first page holds the 20 most recent).
+  const unreadChats = (chats?.pages.flatMap((p) => p.items) ?? []).filter(
+    (c) => unreadCount(c, user.id) > 0,
+  ).length;
 
   function onSearch(e: FormEvent) {
     e.preventDefault();
@@ -52,19 +61,29 @@ export function Layout() {
             />
           </form>
           <nav aria-label="Main" className="ml-auto flex items-center gap-1">
-            <NavLink to="/" end className={navClass}>
-              Feed
+            <NavLink to="/" end className={navClass} aria-label="Feed">
+              <span aria-hidden="true" className="sm:hidden">
+                🏠
+              </span>
+              <span className="hidden sm:inline">Feed</span>
             </NavLink>
-            <NavLink to="/friends" className={navClass}>
-              Friends
-              {pending > 0 && (
-                <span
-                  className="rounded-full bg-red-600 px-1.5 text-xs text-white"
-                  aria-label={`${pending} pending requests`}
-                >
-                  {pending}
-                </span>
-              )}
+            <NavLink to="/chats" className={navClass} aria-label="Chats">
+              <span aria-hidden="true" className="sm:hidden">
+                💬
+              </span>
+              <span className="hidden sm:inline">Chats</span>
+              <Badge count={unreadChats} label="chats with unread messages" />
+            </NavLink>
+            <NavLink to="/friends" className={navClass} aria-label="Friends">
+              <span aria-hidden="true" className="sm:hidden">
+                👥
+              </span>
+              <span className="hidden sm:inline">Friends</span>
+              <Badge count={pending} label="pending requests" />
+            </NavLink>
+            <NavLink to="/notifications" className={navClass} aria-label="Notifications">
+              <span aria-hidden="true">🔔</span>
+              <Badge count={notificationCount?.count ?? 0} label="unread notifications" />
             </NavLink>
             <ThemeToggle />
             <NavLink to={`/u/${user.username}`} className="rounded-full" aria-label="My profile">
@@ -83,6 +102,19 @@ export function Layout() {
         <Outlet />
       </main>
     </div>
+  );
+}
+
+/** A small red count; screen readers hear e.g. "3 pending requests". */
+function Badge({ count, label }: { count: number; label: string }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      className="rounded-full bg-red-600 px-1.5 text-xs text-white"
+      aria-label={`${count} ${label}`}
+    >
+      {count > 99 ? '99+' : count}
+    </span>
   );
 }
 

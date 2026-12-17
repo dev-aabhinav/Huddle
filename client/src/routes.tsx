@@ -8,9 +8,11 @@ import {
   SignupPage,
   VerifyEmailPage,
 } from './pages/auth';
+import { ChatsPage } from './pages/ChatsPage';
 import { FeedPage } from './pages/FeedPage';
 import { FriendsPage } from './pages/FriendsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { PostPage } from './pages/PostPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SearchPage } from './pages/SearchPage';
@@ -51,6 +53,9 @@ export const routes: RouteObject[] = [
           { path: '/u/:username', element: <ProfilePage /> },
           { path: '/posts/:id', element: <PostPage /> },
           { path: '/settings', element: <SettingsPage /> },
+          { path: '/chats', element: <ChatsPage /> },
+          { path: '/chats/:id', element: <ChatsPage /> },
+          { path: '/notifications', element: <NotificationsPage /> },
           { path: '*', element: <NotFoundPage /> },
         ],
       },

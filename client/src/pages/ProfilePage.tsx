@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
+import { useOpenDirectChatMutation } from '../api/chatsApi';
 import {
   useGetProfileQuery,
   useGetUserFriendsInfiniteQuery,
@@ -51,7 +52,10 @@ export function ProfilePage() {
               Edit profile
             </Link>
           ) : (
-            <FriendButton profile={data} />
+            <div className="flex flex-wrap items-start gap-2">
+              <FriendButton profile={data} />
+              {relationship === 'friends' && <MessageButton username={user.username} />}
+            </div>
           )}
         </div>
       </section>
@@ -79,6 +83,30 @@ export function ProfilePage() {
           )}
         </>
       )}
+    </div>
+  );
+}
+
+/** Opens (or creates) the direct chat with a friend. */
+function MessageButton({ username }: { username: string }) {
+  const [openChat, { isLoading, error }] = useOpenDirectChatMutation();
+  const navigate = useNavigate();
+  return (
+    <div>
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={isLoading}
+        onClick={async () => {
+          const result = await openChat(username)
+            .unwrap()
+            .catch(() => null);
+          if (result) navigate(`/chats/${result.chat.id}`);
+        }}
+      >
+        💬 Message
+      </button>
+      <ErrorText error={error} />
     </div>
   );
 }
