@@ -1,7 +1,8 @@
 # Huddle architecture
 
-> **Version 2 (M1).** Describes the target design. Each section says what is **built** and what is
-> **planned** (with its milestone). Built so far: API skeleton, health checks, and authentication.
+> **Version 3 (M4).** Describes the target design. Each section says what is **built** and what is
+> **planned** (with its milestone). Built so far: API skeleton, health checks, authentication,
+> profiles, friends, media, feed, stories, and the React web app.
 > Decisions are explained in the [ADRs](adr/README.md).
 
 ## 1. Components
@@ -45,18 +46,48 @@ flowchart LR
     RTC -. "NAT traversal" .-> TURN
 ```
 
-| Component                           | Role                                                                  | Status                             |
-| ----------------------------------- | --------------------------------------------------------------------- | ---------------------------------- |
-| Express app (`server/src/app.ts`)   | middleware pipeline, REST routes, error handling                      | **built (M0)**: health routes only |
-| Health checks                       | liveness `/api/health`, readiness `/api/health/ready` (pings MongoDB) | **built (M0)**                     |
-| Config (`server/src/config/env.ts`) | validates environment variables at startup with Zod                   | **built (M0)**                     |
-| Auth                                | sign-up + OTP, login, refresh rotation, password flows                | planned (M1)                       |
-| Profiles, friends, media            | profiles, friend requests, search, Cloudinary uploads                 | planned (M2)                       |
-| Feed and stories                    | posts, likes, comments, stories with expiry                           | built (M3)                         |
-| Frontend                            | React, routing, Redux Toolkit, pages                                  | **scaffold (M0)**; app in M4       |
-| Socket.IO server                    | chat, presence, receipts, notifications                               | planned (M5)                       |
-| Call signaling                      | WebRTC offer/answer/ICE relay, call state                             | planned (M6)                       |
-| Redis adapter + load balancer       | multi-instance fan-out                                                | planned (M7)                       |
+| Component                           | Role                                                                  | Status            |
+| ----------------------------------- | --------------------------------------------------------------------- | ----------------- |
+| Express app (`server/src/app.ts`)   | middleware pipeline, REST routes, error handling                      | **built (M0–M3)** |
+| Health checks                       | liveness `/api/health`, readiness `/api/health/ready` (pings MongoDB) | **built (M0)**    |
+| Config (`server/src/config/env.ts`) | validates environment variables at startup with Zod                   | **built (M0)**    |
+| Auth                                | sign-up + OTP, login, refresh rotation, password flows                | **built (M1)**    |
+| Profiles, friends, media            | profiles, friend requests, search, Cloudinary uploads                 | **built (M2)**    |
+| Feed and stories                    | posts, likes, comments, stories with expiry                           | **built (M3)**    |
+| Frontend                            | React, routing, Redux Toolkit, pages                                  | **built (M4)**    |
+| Socket.IO server                    | chat, presence, receipts, notifications                               | planned (M5)      |
+| Call signaling                      | WebRTC offer/answer/ICE relay, call state                             | planned (M6)      |
+| Redis adapter + load balancer       | multi-instance fan-out                                                | planned (M7)      |
+
+### Web app structure (built, M4; [ADR 0016](adr/0016-frontend-stack.md), [ADR 0028](adr/0028-client-session-and-cache-updates.md))
+
+```mermaid
+flowchart TB
+    main["main.tsx<br/>makeStore · applyTheme · createBrowserRouter"] --> App["App.tsx<br/>Provider + SessionBootstrap + RouterProvider"]
+    App --> Routes["routes.tsx"]
+    Routes --> Guest["GuestOnly + AuthLayout<br/>/login /signup /forgot-password"]
+    Routes --> Open["AuthLayout<br/>/verify /reset-password"]
+    Routes --> Auth["RequireAuth + Layout<br/>/ /friends /search /u/:username /posts/:id /settings"]
+    Auth --> Pages["pages/*"] --> Components["components/*<br/>PostCard, Composer, Stories, FriendButton..."]
+    Pages -- "useXQuery / useXMutation hooks" --> RTKQ
+    subgraph Store["Redux store (app/store.ts)"]
+      AuthSlice["auth slice<br/>status · accessToken · user"]
+      ThemeSlice["theme slice"]
+      RTKQ["RTK Query cache 'api'<br/>authApi · usersApi · friendsApi · postsApi · storiesApi"]
+    end
+    RTKQ --> BQ["baseQueryWithReauth<br/>adds Bearer token · refreshes once on 401"]
+    BQ -- "fetch /api/... (credentials: include)" --> API[(Huddle API)]
+    ThemeSlice -. "listener middleware" .-> HTML["&lt;html class='dark'&gt; + localStorage"]
+```
+
+| Piece                              | What it does                                                                                                                     |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `client/src/api/*`                 | one `createApi` with endpoints injected per feature; tags (`Feed`, `Friends`, `Profile`...) say what to refetch after a write    |
+| `client/src/features/*`            | plain Redux slices: `auth` (session) and `theme`                                                                                 |
+| `client/src/components/guards.tsx` | `RequireAuth` shows a spinner while the session is checked, then redirects anonymous users to `/login` with the page they wanted |
+| Infinite lists                     | feed, comments, friends, search and profile posts use RTK Query infinite queries driven by the API's `nextCursor`                |
+| Dark mode                          | an inline script in `index.html` sets the class before React loads (no light flash); the theme slice keeps it in sync            |
+| Tests                              | Vitest + Testing Library + user-event; Mock Service Worker answers `/api/*` at the network level                                 |
 
 ## 2. Two communication layers
 
@@ -319,6 +350,28 @@ stateDiagram-v2
     Revoked --> [*]
     Expired --> [*]: TTL index deletes it
     FamilyRevoked --> [*]
+```
+
+### In the browser (built, M4; [ADR 0028](adr/0028-client-session-and-cache-updates.md))
+
+```mermaid
+sequenceDiagram
+    participant P as Page (3 queries)
+    participant Q as baseQueryWithReauth
+    participant R as refreshSession (one shared promise)
+    participant A as API
+    Note over P,A: Page load: SessionBootstrap calls refreshSession once (status 'checking' → 'authenticated' or 'anonymous')
+    P->>Q: feed, suggestions, requests
+    Q->>A: 3 requests with old token
+    A-->>Q: 401, 401, 401
+    Q->>R: refresh (first caller starts it)
+    Q->>R: refresh (2nd and 3rd await the same promise)
+    R->>A: POST /api/auth/refresh (one call)
+    A-->>R: 200 new access token
+    R-->>Q: done (token stored in the auth slice)
+    Q->>A: 3 retries with new token
+    A-->>P: 200, 200, 200
+    Note over R: refresh fails → loggedOut → RequireAuth redirects to /login
 ```
 
 ## 6. Message delivery (planned, M5; [ADR 0021](adr/0021-message-delivery-guarantees.md))

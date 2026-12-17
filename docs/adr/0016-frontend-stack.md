@@ -34,6 +34,10 @@ are on the feed, so the unread badge must update). The brief asks for Redux Tool
 
 ## Consequences
 
+- Built in M4. How the client handles the session, token refresh and optimistic likes is in
+  [ADR 0028](0028-client-session-and-cache-updates.md). React Router v8 is used in data-router mode
+  (`createBrowserRouter`), and tests use Mock Service Worker to fake the API at the network level.
+
 - Redux adds boilerplate compared with Zustand; RTK's `createSlice` keeps it small.
 - RTK Query cache updates from sockets need care (ordering, deduplication by message id),
   covered by tests in M5.
