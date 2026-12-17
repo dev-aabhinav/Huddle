@@ -2,7 +2,7 @@ import { api } from './api';
 import type { FriendRequest, Page, Suggestion, UserSummary } from './types';
 
 /** Any change to friendships can change all of these views. */
-const FRIENDSHIP_TAGS = [
+export const FRIENDSHIP_TAGS = [
   'Friends',
   'Requests',
   'Suggestions',

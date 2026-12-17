@@ -108,3 +108,52 @@ export interface Session {
 export interface ApiErrorBody {
   error: { code: string; message: string; details?: { path: string; message: string }[] };
 }
+
+// ---- Chat (M5) ----
+
+export interface ChatMember {
+  user: UserSummary;
+  lastDeliveredSeq: number;
+  lastReadSeq: number;
+}
+
+/** The same for every member; unread = lastSeq - (my member).lastReadSeq. */
+export interface Chat {
+  id: string;
+  type: 'direct' | 'group';
+  name: string | null;
+  members: ChatMember[];
+  lastSeq: number;
+  lastMessage: {
+    seq: number;
+    senderId: string;
+    text: string;
+    hasImage: boolean;
+    createdAt: string;
+  } | null;
+  lastMessageAt: string;
+  createdAt: string;
+}
+
+export interface Message {
+  id: string;
+  chatId: string;
+  seq: number;
+  sender: UserSummary | null;
+  clientMessageId: string;
+  text: string;
+  image: PostImage | null;
+  createdAt: string;
+}
+
+export type NotificationType =
+  'friend_request' | 'friend_accepted' | 'post_liked' | 'post_commented';
+
+export interface AppNotification {
+  id: string;
+  type: NotificationType;
+  actor: UserSummary | null;
+  postId: string | null;
+  read: boolean;
+  createdAt: string;
+}

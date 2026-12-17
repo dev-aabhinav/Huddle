@@ -22,6 +22,10 @@ export const api = createApi({
     'Post',
     'Comments',
     'Stories',
+    'Chats',
+    'Chat',
+    'Messages',
+    'Notifications',
   ],
   endpoints: () => ({}),
 });

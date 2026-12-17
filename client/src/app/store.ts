@@ -1,6 +1,7 @@
 import { configureStore, createListenerMiddleware } from '@reduxjs/toolkit';
 import { api } from '../api/api';
 import { authSlice } from '../features/auth/authSlice';
+import { chatSlice } from '../features/chat/chatSlice';
 import { applyTheme, themeSlice, themeToggled } from '../features/theme/themeSlice';
 
 /**
@@ -23,6 +24,7 @@ export function makeStore() {
     reducer: {
       auth: authSlice.reducer,
       theme: themeSlice.reducer,
+      chat: chatSlice.reducer,
       [api.reducerPath]: api.reducer,
     },
     // RTK Query's middleware handles caching, refetching and cache lifetimes.

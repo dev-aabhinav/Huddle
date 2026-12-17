@@ -13,6 +13,8 @@ export default defineConfig({
     // first-party cookie (see docs/adr/0011-token-storage.md).
     proxy: {
       '/api': 'http://localhost:4000',
+      // Socket.IO in development: forward the WebSocket upgrade too (ws: true).
+      '/socket.io': { target: 'http://localhost:4000', ws: true },
     },
   },
   test: {

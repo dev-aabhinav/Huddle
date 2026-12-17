@@ -5,6 +5,8 @@ import { useAppDispatch } from './app/hooks';
 import type { AppStore } from './app/store';
 import { refreshSession } from './api/baseQuery';
 import { routes } from './routes';
+import { RealtimeProvider } from './realtime/RealtimeProvider';
+import type { Realtime } from './realtime/realtime';
 
 /**
  * On start-up, ask the server whether the refresh cookie still holds a session. The access token
@@ -20,15 +22,19 @@ export function SessionBootstrap({ children }: { children: React.ReactNode }) {
 
 export function App({
   store,
+  realtime,
   router,
 }: {
   store: AppStore;
+  realtime: Realtime;
   router?: ReturnType<typeof createBrowserRouter>;
 }) {
   return (
     <Provider store={store}>
       <SessionBootstrap>
-        <RouterProvider router={router ?? createBrowserRouter(routes)} />
+        <RealtimeProvider realtime={realtime}>
+          <RouterProvider router={router ?? createBrowserRouter(routes)} />
+        </RealtimeProvider>
       </SessionBootstrap>
     </Provider>
   );
