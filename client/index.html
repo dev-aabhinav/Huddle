@@ -6,6 +6,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Huddle: chat, share and video call with your friends." />
     <title>Huddle</title>
+    <!--
+      Runs before the page is painted: applies the saved (or the OS) colour theme, so a dark-mode
+      user never sees a white flash while React loads. Same logic as initialTheme() in
+      src/features/theme/themeSlice.ts.
+    -->
+    <script>
+      try {
+        var t = localStorage.getItem('huddle-theme');
+        if (t !== 'light' && t !== 'dark') {
+          t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        if (t === 'dark') document.documentElement.classList.add('dark');
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
