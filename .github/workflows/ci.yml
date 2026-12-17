@@ -7,10 +7,11 @@ on:
     branches: [main]
   pull_request:
 
-# If a newer commit arrives on the same branch, cancel the older run instead of queueing it.
+# If a newer commit arrives on a pull request, cancel the older run instead of queueing it.
+# On main, runs queue instead: cancelling one could stop a deploy halfway.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -106,3 +107,60 @@ jobs:
           name: playwright-report
           path: playwright-report/
           retention-days: 7
+
+  # Continuous deployment of the frontend (ADR 0020, docs/DEPLOYMENT.md). Runs only for pushes
+  # to main and only after BOTH test jobs passed, so a red commit never reaches users.
+  # The API deploys itself: Render waits for this commit's checks to pass (render.yaml).
+  deploy-web:
+    needs: [check, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      # Repository secrets (Settings -> Secrets and variables -> Actions). Never in the code.
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      # A repository variable (not secret): the public address, e.g. https://huddle.vercel.app
+      PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+    steps:
+      # Before hosting is set up (or in a fork) the secrets are empty: say so and stop, green.
+      - name: Check deployment is configured
+        id: configured
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::notice::Vercel secrets are not set; skipping the frontend deploy."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.configured.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v7
+        if: steps.configured.outputs.ready == 'true'
+        with:
+          node-version-file: .nvmrc
+
+      # Vercel's CLI, pinned so a new release can't change how we deploy without a commit.
+      # pull: fetch the project's settings and production env vars (VITE_SOCKET_URL...);
+      # build: build the site here, on the commit CI just tested; deploy: upload that exact build.
+      - name: Deploy to Vercel
+        if: steps.configured.outputs.ready == 'true'
+        run: |
+          npx --yes vercel@69.4.0 pull --yes --environment=production --token="$VERCEL_TOKEN"
+          npx --yes vercel@69.4.0 build --prod --token="$VERCEL_TOKEN"
+          npx --yes vercel@69.4.0 deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+
+      # Smoke test: the API answers "ready" through the frontend's /api rewrite. The free API
+      # sleeps when idle and takes up to a minute to wake, hence the patient retries.
+      - name: Smoke test
+        if: steps.configured.outputs.ready == 'true' && env.PRODUCTION_URL != ''
+        run: |
+          for i in $(seq 1 18); do
+            if curl -fsS --max-time 20 "$PRODUCTION_URL/api/health/ready"; then echo; exit 0; fi
+            echo "Not ready yet (attempt $i), retrying in 10 s"; sleep 10
+          done
+          echo "::error::$PRODUCTION_URL/api/health/ready did not answer 200"; exit 1

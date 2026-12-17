@@ -1,0 +1,63 @@
+# Render Blueprint: the API as one free Docker web service (ADR 0019, docs/DEPLOYMENT.md).
+# Render reads this file when you create a "Blueprint" from the repository, and creates the
+# service with these settings. Secrets are NOT here: `sync: false` makes Render ask for each
+# value in its dashboard, once, when the Blueprint is first created.
+services:
+  - type: web
+    name: huddle-api
+    runtime: docker
+    plan: free
+    # Singapore is Render's closest region to India. It cannot be changed after creation.
+    region: singapore
+    # Build from the repository root, because the npm workspace lockfile lives there.
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: .
+    # Render only sends traffic to a new deploy after this answers 200 (MongoDB, and Redis if
+    # configured, are reachable). A broken deploy never replaces a working one.
+    healthCheckPath: /api/health/ready
+    # Continuous deployment gated on CI: Render deploys a commit on main only after its GitHub
+    # checks (lint, types, tests, e2e) have passed. A red commit is never deployed.
+    autoDeployTrigger: checksPass
+    # Only these paths trigger a deploy: a docs-only or client-only commit leaves the API alone.
+    buildFilter:
+      paths:
+        - server/**
+        - package.json
+        - package-lock.json
+        - render.yaml
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: EMAIL_PROVIDER
+        value: brevo
+      # Requests reach the app through Render's proxy, which adds one X-Forwarded-For entry.
+      # See docs/SECURITY.md before changing it.
+      - key: TRUST_PROXY_HOPS
+        value: '1'
+      # --- Secrets and per-deployment values: typed into the Render dashboard, never committed ---
+      - key: MONGO_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: CODE_HASH_SECRET
+        generateValue: true
+      - key: EMAIL_FROM
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: CLOUDFLARE_TURN_KEY_ID
+        sync: false
+      - key: CLOUDFLARE_TURN_API_TOKEN
+        sync: false
