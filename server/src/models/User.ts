@@ -38,6 +38,10 @@ const userSchema = new Schema(
     // Lowercase words of the name plus the username, e.g. ["asha", "verma", "asha_v"].
     // An index on an array ("multikey index") lets a prefix search match any word.
     searchTerms: { type: [String], default: [], select: false },
+
+    // --- Presence (M5) ---
+    // When the user's last open connection closed. Shown to friends as "last seen 5 minutes ago".
+    lastSeenAt: { type: Date, default: null },
   },
   // timestamps: true adds createdAt and updatedAt and keeps them up to date automatically.
   { timestamps: true },
