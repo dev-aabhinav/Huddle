@@ -107,12 +107,16 @@ describe('ringing', () => {
     const bSocket = await s.connect(b.accessToken);
     const res = await invite(aSocket, b.user.id);
     if (!res.ok) throw new Error('invite failed');
-    const [forA, forB] = await Promise.all([
+    // call:ended goes out before the notification is stored (no ack here to wait for), so wait
+    // for notification:new too: counting right away raced with the insert and failed sometimes.
+    const [forA, forB, note] = await Promise.all([
       nextEvent(aSocket, 'call:ended'),
       nextEvent(bSocket, 'call:ended'),
+      nextEvent(bSocket, 'notification:new'),
     ]);
     expect(forA).toEqual({ callId: res.call.id, status: 'missed', reason: 'timeout' });
     expect(forB.reason).toBe('timeout');
+    expect(note).toMatchObject({ type: 'call_missed', actor: { id: a.user.id } });
     expect(await Notification.countDocuments({ user: b.user.id, type: 'call_missed' })).toBe(1);
   });
 
@@ -162,7 +166,7 @@ describe('answering', () => {
     });
   });
 
-  it('only the callee can answer', async () => {
+  it('only the callee can answer or decline, and only participants can hang up', async () => {
     const [a, b] = await friends();
     const aSocket = await s.connect(a.accessToken);
     await s.connect(b.accessToken);
@@ -176,6 +180,17 @@ describe('answering', () => {
     expect(await aSocket.timeout(2000).emitWithAck('call:accept', { callId })).toMatchObject({
       error: { code: 'CALL_NOT_RINGING' },
     });
+    expect(await stranger.timeout(2000).emitWithAck('call:decline', { callId })).toMatchObject({
+      error: { code: 'CALL_NOT_FOUND' },
+    });
+    expect(await aSocket.timeout(2000).emitWithAck('call:decline', { callId })).toMatchObject({
+      error: { code: 'NOT_CALLEE' },
+    });
+    expect(await stranger.timeout(2000).emitWithAck('call:hangup', { callId })).toMatchObject({
+      error: { code: 'CALL_NOT_FOUND' },
+    });
+    // None of that changed anything: the call is still ringing.
+    expect((await Call.findById(callId))?.status).toBe('ringing');
   });
 });
 
