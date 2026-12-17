@@ -87,4 +87,25 @@ describe('loadEnv', () => {
       loadEnv({ ...valid, NODE_ENV: 'production', EMAIL_PROVIDER: 'brevo', BREVO_API_KEY: 'k' }),
     ).toThrow(/CLOUDINARY/);
   });
+
+  it('calls: public STUN by default, no TURN, and TURN needs both its variables', () => {
+    const env = loadEnv({ ...valid, TURN_URLS: '', TURN_SECRET: '' });
+    expect(env.STUN_URLS.length).toBeGreaterThan(0);
+    expect(env.TURN_URLS).toEqual([]);
+    expect(() => loadEnv({ ...valid, TURN_URLS: 'turn:localhost:3478' })).toThrow(/TURN_SECRET/);
+    expect(() => loadEnv({ ...valid, TURN_SECRET: 'x'.repeat(32) })).toThrow(/TURN_SECRET/);
+  });
+
+  it('calls: splits URL lists and rejects non-STUN/TURN URLs and short secrets', () => {
+    const env = loadEnv({
+      ...valid,
+      TURN_URLS: 'turn:a:3478?transport=udp, turns:a:5349',
+      TURN_SECRET: 'x'.repeat(32),
+    });
+    expect(env.TURN_URLS).toEqual(['turn:a:3478?transport=udp', 'turns:a:5349']);
+    expect(() => loadEnv({ ...valid, STUN_URLS: 'https://example.com' })).toThrow(/stun:/);
+    expect(() => loadEnv({ ...valid, TURN_URLS: 'turn:a:3478', TURN_SECRET: 'short' })).toThrow(
+      /TURN_SECRET/,
+    );
+  });
 });

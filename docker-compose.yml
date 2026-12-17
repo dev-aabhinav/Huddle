@@ -29,5 +29,35 @@ services:
       timeout: 3s
       retries: 10
 
+  # TURN relay for testing calls locally (ADR 0009). Off by default; start it with:
+  #   docker compose --profile turn up -d turn
+  # and set TURN_URLS / TURN_SECRET in server/.env (see server/.env.example).
+  # Production uses a hosted TURN service instead (ADR 0009), never this container.
+  turn:
+    image: coturn/coturn:4.7
+    profiles: ['turn']
+    # TURN hands out relay ports from a range; host networking avoids publishing 40+ UDP ports.
+    # (Works on Linux. On Docker Desktop, publish 3478/udp, 3478/tcp and the relay range instead.)
+    network_mode: host
+    environment:
+      # Local placeholder only, like the dev secrets in server/.env.example. Never reuse it.
+      TURN_SECRET: ${TURN_SECRET:-dev-only-turn-secret-change-me-0123456789}
+    command:
+      - --listening-port=3478
+      # Time-limited credentials computed by our API from this shared secret (no user database).
+      - --use-auth-secret
+      - --static-auth-secret=$${TURN_SECRET}
+      - --realm=huddle.local
+      - --min-port=49160
+      - --max-port=49200
+      - --fingerprint
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      # Both test browsers run on this machine, so relaying to 127.0.0.1 must be allowed here.
+      # A public TURN server must NOT allow this (it would let users reach the server's own services).
+      - --allow-loopback-peers
+      - --log-file=stdout
+
 volumes:
   mongo-data:

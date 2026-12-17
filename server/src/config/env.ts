@@ -11,6 +11,14 @@ import { z } from 'zod';
  */
 const optionalValue = z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional());
 
+/** "a, b,,c " → ["a", "b", "c"]. Each entry must look like a STUN/TURN URL. */
+function splitUrls(value: string): string[] {
+  return value
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+}
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -40,6 +48,21 @@ const envSchema = z
     CLOUDINARY_CLOUD_NAME: optionalValue,
     CLOUDINARY_API_KEY: optionalValue,
     CLOUDINARY_API_SECRET: optionalValue,
+
+    // --- Calls (M6, ADR 0009) ---
+    // STUN servers handed to browsers: free public ones, they only tell a browser its public address.
+    STUN_URLS: z
+      .string()
+      .default('stun:stun.cloudflare.com:3478,stun:stun.l.google.com:19302')
+      .transform(splitUrls),
+    // TURN relay (coturn's "REST API" shared-secret mode). Unset = STUN only: calls between
+    // strict networks may fail, everything else works. Locally: `docker compose --profile turn up`.
+    TURN_URLS: optionalValue.transform((v) => (v ? splitUrls(v) : [])),
+    TURN_SECRET: optionalValue.refine((v) => v === undefined || v.length >= 32, {
+      message: 'TURN_SECRET must be at least 32 characters',
+    }),
+    // How long the TURN username/password handed to a browser stays valid.
+    TURN_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(3600),
   })
   // superRefine adds checks that involve more than one variable.
   .superRefine((env, ctx) => {
@@ -79,6 +102,23 @@ const envSchema = z
       });
     }
     // One secret per purpose: a leak of one must not compromise the other.
+    const badUrl = [...env.STUN_URLS, ...env.TURN_URLS].find(
+      (u) => !/^(stun|turns?):[^\s]+$/.test(u),
+    );
+    if (badUrl) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TURN_URLS'],
+        message: `Not a stun:, turn: or turns: URL: ${badUrl}`,
+      });
+    }
+    if (env.TURN_URLS.length > 0 !== Boolean(env.TURN_SECRET)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TURN_SECRET'],
+        message: 'Set both TURN_URLS and TURN_SECRET, or neither',
+      });
+    }
     if (env.JWT_ACCESS_SECRET === env.CODE_HASH_SECRET) {
       ctx.addIssue({
         code: 'custom',
