@@ -1,0 +1,77 @@
+{
+  "label": "SYNTHETIC LOAD-TEST TRAFFIC (generated users, no real users)",
+  "date": "2026-12-17T21:33:22.401Z",
+  "config": {
+    "BASE_URL": "http://172.19.0.6",
+    "USERS": 4000,
+    "RATE": 0.25,
+    "DURATION_S": 60,
+    "CONNECT_BATCH": 50,
+    "ACK_TIMEOUT_MS": 10000,
+    "DRAIN_MS": 5000
+  },
+  "machine": {
+    "cpus": "4 x Intel(R) Xeon(R) Processor",
+    "memoryGiB": 15.7,
+    "node": "v22.23.5"
+  },
+  "connections": {
+    "attempted": 4000,
+    "connected": 4000,
+    "failed": 0,
+    "errors": {},
+    "wallMs": 3894,
+    "timeToReadyMs": {
+      "count": 4000,
+      "p50": 25.9,
+      "p95": 52.8,
+      "p99": 72.7,
+      "max": 88.3
+    },
+    "perInstance": {
+      "46f5dcb7-e107-4822-829b-66a463439a94": 2034,
+      "fb44f326-10fe-4ded-b362-95f151c80509": 1966
+    },
+    "pairs": 2000,
+    "crossInstancePairs": 1002,
+    "unexpectedDisconnects": 0
+  },
+  "messages": {
+    "sent": 60000,
+    "sendWindowS": 60,
+    "offeredPerSecond": 999.9,
+    "delivered": 60000,
+    "deliveredPerSecond": 999.9,
+    "ackOk": 60000,
+    "ackErrors": 0,
+    "ackErrorCodes": {},
+    "ackTimeouts": 0,
+    "ackedButNotDelivered": 0,
+    "noAckAtEnd": 0,
+    "errorRatePercent": 0
+  },
+  "latencyMs": {
+    "delivery": {
+      "count": 60000,
+      "p50": 409.1,
+      "p95": 2077.5,
+      "p99": 2248.6,
+      "max": 2509.5
+    },
+    "ack": {
+      "count": 60000,
+      "p50": 404.6,
+      "p95": 2074.3,
+      "p99": 2240.8,
+      "max": 2502.9
+    }
+  },
+  "generator": {
+    "eventLoopDelayMs": {
+      "p50": 1.1,
+      "p99": 2.2,
+      "max": 22.1
+    },
+    "cpuSeconds": 13.9
+  }
+}
