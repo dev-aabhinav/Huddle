@@ -108,4 +108,12 @@ describe('loadEnv', () => {
       /TURN_SECRET/,
     );
   });
+
+  it('Redis is optional; when set it must be a redis:// or rediss:// URL', () => {
+    expect(loadEnv({ ...valid, REDIS_URL: '' }).REDIS_URL).toBeUndefined();
+    expect(loadEnv({ ...valid, REDIS_URL: 'rediss://user:pw@host:6380' }).REDIS_URL).toBe(
+      'rediss://user:pw@host:6380',
+    );
+    expect(() => loadEnv({ ...valid, REDIS_URL: 'localhost:6379' })).toThrow(/REDIS_URL/);
+  });
 });

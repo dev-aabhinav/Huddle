@@ -5,7 +5,7 @@ import cookieParser from 'cookie-parser';
 import { pinoHttp } from 'pino-http';
 import type { Env } from './config/env.js';
 import type { Logger } from './lib/logger.js';
-import { healthRouter } from './routes/health.js';
+import { createHealthRouter } from './routes/health.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createUserRouter } from './routes/users.js';
 import { createFriendRouter } from './routes/friends.js';
@@ -34,6 +34,7 @@ import { createHub, type Hub } from './realtime/hub.js';
 import type { EmailSender } from './services/email/index.js';
 import type { MediaStore } from './services/media/index.js';
 import { createImageUrls } from './services/media/urls.js';
+import type { RedisConnections } from './db/redis.js';
 
 /** Everything the app needs from outside. Tests pass fakes (console email, silent logger, high limits). */
 export interface AppDeps {
@@ -47,6 +48,8 @@ export interface AppDeps {
   hub?: Hub;
   /** How long a call rings before it is missed (tests use a short one). */
   callRingMs?: number;
+  /** Shared rate-limit counters across instances; null/absent = in memory (ADR 0031). */
+  redis?: RedisConnections | null;
 }
 
 /**
@@ -118,12 +121,12 @@ export function buildApp(deps: AppDeps) {
   });
 
   const limitConfig = { ...DEFAULT_RATE_LIMITS, ...deps.rateLimits };
-  const authLimits = createAuthRateLimiters(limitConfig);
-  const userLimits = createUserRateLimiters(limitConfig);
+  const authLimits = createAuthRateLimiters(limitConfig, deps.redis);
+  const userLimits = createUserRateLimiters(limitConfig, deps.redis);
   // Every route below requires a valid access token, then counts against the user's budget.
   const loggedIn = [requireAuth(env.JWT_ACCESS_SECRET), userLimits.api];
 
-  app.use('/api/health', healthRouter);
+  app.use('/api/health', createHealthRouter({ redis: deps.redis }));
   app.use('/api/auth', createAuthRouter({ env, auth, limits: authLimits }));
   app.use(
     '/api/users',

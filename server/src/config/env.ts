@@ -27,6 +27,12 @@ const envSchema = z
     MONGO_URL: z
       .string()
       .startsWith('mongodb', 'MONGO_URL must be a mongodb:// or mongodb+srv:// URI'),
+    // Redis (ADR 0007, ADR 0031). Optional: without it the API runs as ONE instance with
+    // in-memory presence and rate limits. With it, several instances share Socket.IO rooms,
+    // presence and rate-limit counters. rediss:// is Redis over TLS (hosted Redis).
+    REDIS_URL: optionalValue.refine((v) => v === undefined || /^rediss?:\/\//.test(v), {
+      message: 'REDIS_URL must be a redis:// or rediss:// URL',
+    }),
     CLIENT_ORIGIN: z.url(),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
@@ -101,7 +107,6 @@ const envSchema = z
         message: 'Cloudinary must be configured in production',
       });
     }
-    // One secret per purpose: a leak of one must not compromise the other.
     const badUrl = [...env.STUN_URLS, ...env.TURN_URLS].find(
       (u) => !/^(stun|turns?):[^\s]+$/.test(u),
     );
@@ -119,6 +124,7 @@ const envSchema = z
         message: 'Set both TURN_URLS and TURN_SECRET, or neither',
       });
     }
+    // One secret per purpose: a leak of one must not compromise the other.
     if (env.JWT_ACCESS_SECRET === env.CODE_HASH_SECRET) {
       ctx.addIssue({
         code: 'custom',
