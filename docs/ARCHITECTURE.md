@@ -487,8 +487,9 @@ sequenceDiagram
     C->>A: call:invite {calleeId, kind}
     A->>A: friends? anyone already on a live call? callee online?
     A->>E: call:incoming (all callee tabs ring, 30 s timer starts)
+    E->>E: getUserMedia
     E->>A: GET /api/calls/ice-servers
-    E->>E: getUserMedia, new RTCPeerConnection (ready for the offer)
+    E->>E: new RTCPeerConnection (ready for the offer)
     E->>A: call:accept
     A->>A: ringing → ongoing (atomic), remember this tab
     A->>C: call:accepted

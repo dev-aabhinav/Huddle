@@ -3,7 +3,7 @@ import type { CallRecord, IceServersResponse, Page } from './types';
 
 export const callsApi = api.injectEndpoints({
   endpoints: (build) => ({
-    /** Call history, newest first. Refetched when a call ends (realtime/calls). */
+    /** Call history, newest first. Refetched when a call ends (the call manager invalidates 'Calls'). */
     getCalls: build.infiniteQuery<Page<CallRecord>, void, string>({
       infiniteQueryOptions: {
         initialPageParam: '',
