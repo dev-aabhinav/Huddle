@@ -13,6 +13,7 @@ import { FeedPage } from './pages/FeedPage';
 import { FriendsPage } from './pages/FriendsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { NotificationsPage } from './pages/NotificationsPage';
+import { CallsPage } from './pages/CallsPage';
 import { PostPage } from './pages/PostPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SearchPage } from './pages/SearchPage';
@@ -56,6 +57,7 @@ export const routes: RouteObject[] = [
           { path: '/chats', element: <ChatsPage /> },
           { path: '/chats/:id', element: <ChatsPage /> },
           { path: '/notifications', element: <NotificationsPage /> },
+          { path: '/calls', element: <CallsPage /> },
           { path: '*', element: <NotFoundPage /> },
         ],
       },

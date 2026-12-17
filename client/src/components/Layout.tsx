@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router';
+import { CallOverlay } from './call/CallOverlay';
 import { useAppSelector } from '../app/hooks';
 import { useLogoutMutation } from '../api/authApi';
 import { useGetIncomingRequestsQuery } from '../api/friendsApi';
@@ -101,6 +102,8 @@ export function Layout() {
       <main className="mx-auto max-w-5xl px-4 py-6">
         <Outlet />
       </main>
+      {/* Calls can ring on any page. */}
+      <CallOverlay />
     </div>
   );
 }

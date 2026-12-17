@@ -13,6 +13,7 @@ import { errorCode } from '../../lib/errors';
 import { timeAgo } from '../../lib/time';
 import { useRealtime } from '../../realtime/context';
 import { Avatar } from '../Avatar';
+import { CallButtons } from '../call/CallButtons';
 import { EmptyState, ErrorText, LoadMore, Spinner } from '../ui';
 
 /** Stop the "typing…" signal after this long without a keystroke. */
@@ -122,6 +123,7 @@ export function Conversation({ chatId }: { chatId: string }) {
                 : presenceLine}
           </p>
         </div>
+        {peer && <CallButtons peer={peer} />}
         {chat.type === 'group' && (
           <button
             type="button"

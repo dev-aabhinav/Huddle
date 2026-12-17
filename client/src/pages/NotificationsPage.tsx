@@ -23,6 +23,8 @@ function describe(n: AppNotification): { text: string; to: string } {
       return { text: `${who} liked your post`, to: `/posts/${n.postId}` };
     case 'post_commented':
       return { text: `${who} commented on your post`, to: `/posts/${n.postId}` };
+    case 'call_missed':
+      return { text: `You missed a call from ${who}`, to: '/calls' };
   }
 }
 

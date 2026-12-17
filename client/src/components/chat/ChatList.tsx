@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink } from 'react-router';
+import { Link, NavLink } from 'react-router';
 import { useAppSelector } from '../../app/hooks';
 import { useGetChatsInfiniteQuery } from '../../api/chatsApi';
 import { chatPeer, chatTitle } from '../../lib/chat';
@@ -30,6 +30,9 @@ export function ChatList() {
     <section className="card flex h-full flex-col gap-2 overflow-hidden p-2" aria-label="Chats">
       <div className="flex items-center justify-between px-2 pt-1">
         <h1 className="text-lg font-semibold">Chats</h1>
+        <Link to="/calls" className="btn-ghost ml-auto text-sm">
+          Calls
+        </Link>
         <button type="button" className="btn-ghost text-sm" onClick={() => setCreating(!creating)}>
           {creating ? 'Cancel' : '+ New group'}
         </button>
