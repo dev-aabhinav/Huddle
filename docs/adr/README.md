@@ -36,6 +36,7 @@ fact; a changed decision gets a new ADR that supersedes the old one.
 | [0028](0028-client-session-and-cache-updates.md) | Client session: startup refresh, single-flight refresh, optimistic likes                                  | Accepted                         |
 | [0029](0029-socket-auth-and-presence.md)         | Socket auth in the handshake, disconnect at expiry and on revoke, presence                                | Accepted                         |
 | [0030](0030-call-signaling.md)                   | Call state in MongoDB with atomic transitions, signaling routed per socket, token refresh on open sockets | Accepted                         |
+| [0031](0031-running-several-instances.md)        | Several instances: presence and rate limits in Redis, session:ready, Nginx balancing, Redis outages       | Accepted                         |
 
 "Proposed (owner approval needed)" means the choice involves creating an account with an outside
 provider; it is free at the time of writing, but the owner confirms before any account is made.

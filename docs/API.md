@@ -21,21 +21,25 @@ Cursors are opaque; a tampered one gives `400 INVALID_CURSOR` ([ADR 0022](adr/00
 and retries once). The refresh token is an httpOnly cookie `huddle_rt` (Path `/api/auth`); the
 client never reads it.
 
-The endpoint count quoted in the README is generated from the router by a script (M7), not counted by hand.
+**57 endpoints** (method + path). The count is generated from the Express router by
+[`bench/endpoint-count.mts`](../bench/endpoint-count.mts), not counted by hand
+([result](../bench/results/2026-12-17-endpoint-count.md)).
 
 ## Health
 
-| Method | Path                | Response                                                                                 |
-| ------ | ------------------- | ---------------------------------------------------------------------------------------- |
-| GET    | `/api/health`       | `200 { status: "ok", uptimeSeconds }`: liveness, no DB call                              |
-| GET    | `/api/health/ready` | `200 { status: "ready", checks: { mongo: "up" } }` or `503 { status: "not_ready", ... }` |
+| Method | Path                | Response                                                                                                                                            |
+| ------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/health`       | `200 { status: "ok", uptimeSeconds }`: liveness, no DB call                                                                                         |
+| GET    | `/api/health/ready` | `200 { status: "ready", checks: { mongo: "up", redis: "up" } }` or `503 { status: "not_ready", ... }`. `redis` appears only when `REDIS_URL` is set |
 
 ## Auth (`/api/auth`)
 
 Rate limits are per client IP per 15 minutes: **login-type** 10 (login, change-password, delete account),
 **email-sending** 5 (signup, resend-verification, forgot-password), **code-checking** 10
 (verify-email, reset-password), **other** 100. Exceeding one returns `429 RATE_LIMITED` with
-`RateLimit` / `RateLimit-Policy` headers.
+`RateLimit` / `RateLimit-Policy` headers. With several API instances the counters are kept in Redis and
+shared, so the limits are per IP across all instances. If Redis is unreachable, requests are allowed
+(fail open, [ADR 0031](adr/0031-running-several-instances.md)).
 
 Field rules: `email` trimmed and lowercased, valid email, ≤ 254 chars; `password` 8–128 chars;
 `username` 3–20 of `a-z 0-9 _` (lowercased); `name` 1–50 chars; `code` exactly 6 digits.

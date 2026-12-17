@@ -46,3 +46,19 @@ Redis pub/sub, and every instance subscribes, so each one delivers to the socket
 wrong one. The Redis adapter makes every instance publish broadcasts to Redis pub/sub and deliver
 to its local sockets. Sticky sessions are still needed, but only for the polling fallback. They
 don't solve cross-instance delivery on their own."
+
+## Amendment (M7, 2026-12-17)
+
+Building and testing it changed three points above. Details are in
+[ADR 0031](0031-running-several-instances.md).
+
+- **Not `ip_hash`.** Nginx hashes long-polling requests by client IP: one polling session must
+  stay on one instance. It spreads new WebSocket connections per connection. Plain `ip_hash` would
+  send every connection from one machine (and so the whole load test) to the same instance.
+- **"Same-instance delivery still works" was not true at first.** Killing Redis under load crashed
+  both instances, because the adapter publishes broadcasts fire-and-forget: each failed publish
+  was an unhandled promise rejection. The adapter now gets a client whose failed publishes are
+  logged and swallowed. With that, same-instance delivery does keep working, which was measured
+  ([drill](../../bench/results/2026-12-17-redis-outage.md)).
+- **There is no `docs/RUNBOOK.md` yet.** It comes with deployment (M8). Until then the outage
+  behaviour is described in ADR 0031 and ARCHITECTURE.md section 8.

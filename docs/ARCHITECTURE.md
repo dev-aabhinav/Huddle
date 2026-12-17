@@ -409,13 +409,15 @@ sequenceDiagram
     participant R as Recipient(s)
     S->>S: clientMessageId = uuid(); put in outbox, show "Sending…"
     S->>A: message:send {chatId, clientMessageId, text}
-    A->>A: validate (Zod), rate limit (30 / 10 s)
+    A->>A: validate (Zod), rate limit (30 / 10 s, shared by all instances through Redis)
     A->>D: duplicate (sender, clientMessageId)? → return the stored message
+    A->>D: chat (lean: type, members) → 404 if not a member
+    A->>D: direct chat: users.findOne({_id: me, friends: them}) → NOT_FRIENDS, else my name/avatar
     A->>D: chats.findOneAndUpdate({_id, members.user: me}, $inc lastSeq) → seq
     A->>D: messages.insert {chat, seq, sender, clientMessageId, text}
     Note over A,D: duplicate-key race → return the stored message
-    A->>D: chat.lastMessage / lastMessageAt (chat list preview)
-    A-->>S: ack {ok, message}
+    A->>D: one pipeline update: lastMessage preview (if newer) + my lastRead/DeliveredSeq ($max)
+    A-->>S: ack {ok, message} (built from the saved document, not read back)
     A->>R: message:new (room chat:<id>, includes the sender's other tabs)
     R-->>A: message:delivered {chatId, seq}
     A->>S: receipt {userId, lastDeliveredSeq, lastReadSeq}
@@ -426,19 +428,29 @@ Membership is checked inside the `$inc` itself (the update's filter includes `me
 there is no gap between "is a member?" and "take a number". A failure after taking a number
 leaves a gap in `seq`; nothing waits for missing numbers, so gaps are harmless.
 
+Six database round trips per message. Before M7 it was nine: the hydrated chat document, a
+separate friend check, two separate updates, and reading the new message back with a populate.
+The load test found the API and MongoDB saturated. With six, the same two-instance stack went
+from 500 to 1,000 messages/s with 0 errors ([results](../bench/results/2026-12-17-socket-load.md)).
+
 ### Reconnect catch-up (in the browser)
 
 ```mermaid
 flowchart TD
-    C[socket connects or reconnects] --> I[refetch chat list, notifications, friend lists]
+    K[socket connects or reconnects] --> F0[flush outbox: resend unsent messages, same clientMessageId]
+    K --> C["server: session:ready<br/>(socket is in its rooms; also sent after a Redis outage)"]
+    C --> I[refetch chat list, notifications, friend lists]
     C --> L{for each chat with cached messages}
     L --> G["GET /api/chats/:id/messages?after=highest seq held"]
     G --> M[merge: dedupe by id and clientMessageId, sort by seq]
     M --> N{nextCursor?}
     N -- yes --> G
-    N -- no --> F[flush outbox: resend unsent messages, same clientMessageId]
-    F --> P[ask presence of chat partners: presence:get]
+    C --> P[ask presence of chat partners: presence:get]
 ```
+
+Catch-up waits for `session:ready`, not for `connect`. The server sends it after joining the
+socket to its rooms. Starting on `connect` left a gap: a message stored after the catch-up query
+but before the room join reached neither ([ADR 0031](adr/0031-running-several-instances.md)).
 
 Messages live in the RTK Query cache (newest-first pages, like the REST response). Live events
 patch the cache directly instead of refetching; the same helpers merge the socket ack, the
@@ -455,8 +467,9 @@ newest message shows Sent / Delivered / Seen (groups: "Seen by N" / "Seen by eve
 ### Presence and typing
 
 - A user is **online** while they have at least one socket open (count per user, so a second tab
-  is not "coming online" and closing one of two tabs is not "offline"). The count is in the API's
-  memory for now; it moves to Redis behind the same interface in M7.
+  is not "coming online" and closing one of two tabs is not "offline"). With several instances
+  the count lives in Redis, behind the same interface as the single-instance memory version
+  (section 8).
 - Online/offline is sent only to **friends**. Going offline stores `lastSeenAt` on the user.
 - Typing is relayed, never stored: the server forwards it only if the socket is in the chat's
   room. The browser sends "stopped" after 3 seconds without a keystroke.
@@ -560,18 +573,91 @@ expiry and sends the new token with `auth:refresh`.
 ([raw results](../bench/results/2026-12-17-call-setup.md)). Real networks will be slower; not
 measured yet.
 
-## 8. Scaling across instances (planned, M7; [ADR 0007](adr/0007-redis-adapter-scaling.md))
+## 8. Scaling across instances (built, M7; [ADR 0007](adr/0007-redis-adapter-scaling.md), [ADR 0031](adr/0031-running-several-instances.md))
+
+Hostel analogy: two hostel blocks, each with its own warden and intercom system. The gatekeeper
+(Nginx) sends each arriving student to one of the blocks. The two intercom systems are wired
+together (the Redis adapter), so an announcement for "room 12" is heard wherever room 12 is. The
+in/out board (presence) and the "how many requests today" tally (rate limits) hang in a shared
+corridor (Redis), not inside one block.
 
 ```mermaid
 flowchart LR
-    UA[User A] --> LB[Nginx load balancer<br/>sticky by IP]
+    UA[User A] --> LB[Nginx<br/>polling: by client IP<br/>WebSocket: per connection]
     UB[User B] --> LB
-    LB --> I1[API instance 1<br/>A's socket]
-    LB --> I2[API instance 2<br/>B's socket]
-    I1 -- "PUBLISH room event" --> RD[(Redis pub/sub)]
+    LB --> I1[api1<br/>A's socket]
+    LB --> I2[api2<br/>B's socket]
+    I1 -- "PUBLISH room event" --> RD[(Redis<br/>pub/sub, presence,<br/>rate-limit counters)]
     RD -- "deliver to subscribers" --> I2
     I2 -- "message:new" --> UB
+    I1 --> DB[(MongoDB)]
+    I2 --> DB
 ```
+
+Without `REDIS_URL` the API runs as one instance, with everything in memory (local development,
+the free production tier). With it, these move to Redis:
+
+| What                                    | In memory (one instance)  | With Redis (any number of instances)                                    |
+| --------------------------------------- | ------------------------- | ----------------------------------------------------------------------- |
+| Room broadcasts, `fetchSockets`, joins  | default Socket.IO adapter | `@socket.io/redis-adapter`: every instance publishes, all deliver       |
+| Presence (online count per user)        | `Map` of socket ids       | hash `huddle:presence:<user>` (socket → instance) + instance heartbeats |
+| REST rate limits (login, codes, API...) | per process               | `rate-limit-redis` counters, shared                                     |
+| Socket message limit (30 / 10 s / user) | per process               | Redis counter per user, shared                                          |
+| Call signal limit (per socket)          | per process               | stays per process: a socket lives on one instance                       |
+
+### Presence when an instance dies
+
+An instance that crashes never runs its disconnect handlers, so its sockets would stay "online"
+forever. Each instance refreshes a heartbeat key (`huddle:instance:<id>`, 15 s expiry, refreshed
+every 5 s). Before counting a user's sockets, entries owned by an instance without a heartbeat
+are deleted.
+
+```mermaid
+sequenceDiagram
+    participant I1 as api1 (crashes)
+    participant R as Redis
+    participant I2 as api2
+    I1->>R: HSET presence:alice sock1 api1
+    I1->>R: SET instance:api1 (15 s), refreshed every 5 s
+    Note over I1: crash: no disconnect handler, no more refreshes
+    Note over R: instance:api1 expires after ≤ 15 s
+    I2->>R: is alice online? HGETALL presence:alice → {sock1: api1}
+    I2->>R: EXISTS instance:api1 → 0 (dead)
+    I2->>R: HDEL presence:alice sock1 → alice is offline
+```
+
+### When Redis goes away
+
+The load generator was run while Redis was killed ([drill results](../bench/results/2026-12-17-redis-outage.md)).
+
+- **Before the fix:** both instances crashed. The adapter publishes broadcasts fire-and-forget, so
+  every failed publish became an unhandled promise rejection, which ends a Node.js process.
+- **Now, during the outage:**
+  - the adapter's failed publishes are logged (throttled) and swallowed;
+  - Redis commands fail at once instead of queueing;
+  - rate limits fail open;
+  - each instance keeps serving its own sockets: messages are stored and acked, and delivered to
+    recipients on the same instance;
+  - readiness reports `redis: down`, and new connections fail until Redis is back.
+- **When Redis is back:** each instance writes its heartbeat, lists its open sockets in presence
+  again (Redis may have restarted empty) and sends them `session:ready`. Clients then run their
+  catch-up and fetch the cross-instance messages they missed live.
+
+### The local two-instance stack
+
+[`deploy/docker-compose.scale.yml`](../deploy/docker-compose.scale.yml) runs `api1`, `api2`, Nginx
+(also serving the built web app), MongoDB and Redis. Nginx hashes Socket.IO long-polling requests
+by client IP: the requests of one polling session must reach the same instance. It spreads WebSocket
+connections per connection. How to run it: [`deploy/README.md`](../deploy/README.md).
+
+Measured on one 4 vCPU machine with synthetic load-test traffic, everything on the same machine
+([results](../bench/results/2026-12-17-socket-load.md)):
+
+- 1,000 messages/s with 0 errors (p99 delivery 819.7 ms and 575.5 ms in two runs);
+- 2,000 concurrent WebSockets at 1,000 messages/s, 0 errors.
+
+Production starts with one instance ([ADR 0019](adr/0019-hosting.md)); the stack shows the design
+works with several.
 
 ## 9. Repository map
 

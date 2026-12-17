@@ -1,7 +1,8 @@
 # Security
 
-> Version 6 (M6): authentication and account security, profiles, privacy, uploads, posts, stories, the web app,
-> chat, real-time events, notifications and 1:1 calls. Extended in M7 (scaling) and finished in M9.
+> Version 7 (M7): authentication and account security, profiles, privacy, uploads, posts, stories, the web app,
+> chat, real-time events, notifications, 1:1 calls, and running several API instances over Redis.
+> Finished in M9.
 
 ## Threat model (what we defend against)
 
@@ -64,10 +65,15 @@
   is not detected by that replay ([ADR 0023](adr/0023-refresh-reuse-grace-window.md)).
 - **Signup reveals whether an email has a verified account** (`409 EMAIL_TAKEN`). Hiding it would
   need "check your email" flows for every sign-up; accepted for usability, and rate-limited.
-- **Rate limits are per IP and in memory.** Users behind one shared IP (campus NAT) share a budget;
-  a distributed attacker with many IPs is slowed only by argon2 and the per-code attempt limit.
-  Per-account lockout was rejected because it lets anyone lock a victim out. Limits move to Redis in M7
-  so multiple instances share counts.
+- **Rate limits are per IP.** Users behind one shared IP (campus NAT) share a budget; a
+  distributed attacker with many IPs is slowed only by argon2 and the per-code attempt limit.
+  Per-account lockout was rejected because it lets anyone lock a victim out. With `REDIS_URL` the
+  counters are shared by all instances (M7). Without Redis they are per process, which is correct
+  only for a single instance.
+- **Rate limits fail open.** If Redis is unreachable, REST and socket limits allow requests
+  instead of refusing everyone ([ADR 0031](adr/0031-running-several-instances.md)). During an outage
+  login attempts are limited only by argon2's cost, and email codes only by their attempt counter,
+  which is stored in MongoDB. A Redis outage shows as `redis: down` in readiness.
 - **Unverified pending sign-ups can be overwritten** by signing up again with the same email (by
   design: the owner never verified it). They expire after 24 hours.
 
@@ -82,9 +88,18 @@
 - **If the story sweeper is down for over 6 hours**, the TTL index removes expired stories without
   deleting their images ([ADR 0027](adr/0027-story-expiry.md)).
 
-- **Presence lives in one process's memory** until M7. With several API instances it would be
-  wrong; M7 moves it to Redis ([ADR 0029](adr/0029-socket-auth-and-presence.md)).
-- **Socket rate limits are in memory, per instance**, like the REST limits (Redis in M7).
+- **A crashed instance's users look online for up to about 17 seconds** (15 s heartbeat expiry
+  plus a 2 s cache), until other instances prune its presence entries
+  ([ADR 0031](adr/0031-running-several-instances.md)).
+- **During a Redis outage**, new socket connections fail (presence needs Redis) and
+  cross-instance live delivery pauses. Messages are still stored, and clients catch up when Redis
+  is back. Without `REDIS_URL`, presence is in process memory, which is correct only for a single
+  instance.
+- **Redis holds no secrets, but its contents are not encrypted by the app.** Presence (user id →
+  socket ids), rate-limit counters and the pub/sub traffic between instances, which includes chat
+  messages in transit, go through Redis. In production use a provider with TLS (`rediss://`) and a
+  password, and never expose Redis to the internet. The local Compose stack publishes it on
+  localhost only for development and load tests.
 - **Messages are not end-to-end encrypted.** They are stored in MongoDB as plain text (encrypted
   at rest only by the database host) and readable by whoever runs the server, as in most chat apps
   that keep history on the server.

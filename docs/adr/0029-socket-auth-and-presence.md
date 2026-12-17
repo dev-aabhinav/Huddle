@@ -87,3 +87,12 @@ The server verifies it exactly like a handshake token, refuses a token for anoth
 (`WRONG_USER`), and moves the expiry timer. A socket still never outlives the last token it
 proved; a client that stops refreshing is disconnected as before. Details in
 [ADR 0030](0030-call-signaling.md).
+
+## Amendment (M7, 2026-12-17): presence across instances
+
+- **Presence storage.** With `REDIS_URL` set, presence moves to Redis behind the same interface:
+  a hash per user (socket id → instance id) plus a heartbeat key per instance, so a crashed
+  instance's sockets stop counting within about 15 s.
+- **When a connection is ready.** Socket setup (count the connection, join rooms) ends with
+  `session:ready`, the event clients wait for before their catch-up.
+- **Details:** [ADR 0031](0031-running-several-instances.md).

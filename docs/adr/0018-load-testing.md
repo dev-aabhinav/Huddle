@@ -41,3 +41,19 @@ Write a small load generator in `bench/` with `socket.io-client` (M7):
 from one user's send to another user's receive, isn't something Artillery or k6 measure out of the
 box. Sender and receiver run on the same machine, so there's no clock skew, and the histogram,
 command and machine specs are saved with every result."
+
+## Amendment (M7, 2026-12-17)
+
+The generator was built as [`bench/socket-load.mts`](../../bench/socket-load.mts). It differs from
+the plan above in two ways:
+
+- **No histogram.** It keeps every latency sample and reports exact nearest-rank percentiles,
+  which is simple enough at up to 60,000 samples per run. The percentile function has no unit
+  test. It is a few lines, kept next to its explanation in the script.
+- **What is saved.** Each run saves the full JSON output: config, machine, counters and the
+  generator's own event-loop delay, which shows whether the generator itself was the bottleneck.
+
+Results are in [`bench/results/2026-12-17-socket-load.md`](../../bench/results/2026-12-17-socket-load.md).
+The first runs found the API and MongoDB saturated at about 500 messages/s. Cutting the send path
+from 9 database round trips to 6 doubled what the same stack sustained, which was confirmed by
+alternating the old and new images.

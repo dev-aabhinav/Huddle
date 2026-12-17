@@ -80,3 +80,13 @@ Messages must also appear in the same order for everyone in a chat.
 sender plus that UUID and only then acks and broadcasts. Retries are therefore safe, and nothing is
 shown that isn't stored. Each chat has an atomic sequence counter, so order doesn't depend on
 clocks, and after a reconnect the client just asks for everything after the last seq it saw."
+
+## Amendment (M7, 2026-12-17): when catch-up starts
+
+Catch-up now starts on the server's `session:ready` event, not on the socket's `connect`. The
+server sends `session:ready` once the socket has joined its chat rooms. Starting on `connect` left
+a window of a few milliseconds: a message stored after the catch-up query but before the room
+join was neither returned nor delivered live. Two instances made the window visible in tests.
+The server also sends `session:ready` to its open sockets after a Redis outage, so clients fetch
+the messages other instances could not deliver meanwhile
+([ADR 0031](0031-running-several-instances.md)).

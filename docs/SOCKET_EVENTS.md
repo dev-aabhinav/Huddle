@@ -55,6 +55,12 @@ same way as at connect time, and that it belongs to the same user, then moves th
 
 A new socket joins its own `user:` room and one `chat:` room per chat it belongs to. Creating a
 chat adds the members' open sockets to the new room; leaving a group removes them.
+When the joins are done, the server sends `session:ready` to that socket.
+
+**Several API instances** (M7, [ADR 0031](adr/0031-running-several-instances.md)). Rooms work
+across instances through the Redis adapter: an event for `chat:<id>` reaches every member's
+sockets, whichever instance holds them. Presence and the `RATE_LIMITED` counters are shared
+through Redis too, so the limits below are per user across all instances, not per instance.
 
 ## Acknowledgements
 
@@ -98,21 +104,22 @@ exactly as for text.
 
 ## Server → client
 
-| Event              | Payload                                             | Sent to                                         | When                                                                       |
-| ------------------ | --------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------- |
-| `message:new`      | `message`                                           | `chat:<id>` (including the sender's other tabs) | a message was stored                                                       |
-| `chat:new`         | `chat`                                              | `user:<id>` of every member                     | a direct chat or group was created with you in it                          |
-| `chat:removed`     | `{ chatId }`                                        | `user:<you>`                                    | you left a group (on all your tabs)                                        |
-| `chat:member_left` | `{ chatId, userId }`                                | `chat:<id>`                                     | someone else left a group you are in                                       |
-| `receipt`          | `{ chatId, userId, lastDeliveredSeq, lastReadSeq }` | `chat:<id>`                                     | a member's delivered/read position moved forward (never for no change)     |
-| `typing`           | `{ chatId, userId, typing }`                        | `chat:<id>` except the typing socket            | relayed from a member                                                      |
-| `presence`         | `presence`                                          | `user:<friend>` for each friend                 | a user's first socket connected, or their last one disconnected            |
-| `notification:new` | `notification`                                      | `user:<recipient>`                              | a notification was stored                                                  |
-| `friends:changed`  | none                                                | `user:<id>` of both people                      | a request was sent, accepted, rejected or cancelled, or someone unfriended |
-| `call:incoming`    | `call`                                              | `user:<callee>` (every tab)                     | someone is calling you                                                     |
-| `call:accepted`    | `{ callId }`                                        | the caller's calling socket only                | the callee answered: start WebRTC (send the offer)                         |
-| `call:signal`      | `{ callId, data: signal }`                          | the other socket of the call only               | relayed offer, answer or ICE candidate                                     |
-| `call:ended`       | `{ callId, status, reason }`                        | `user:<id>` of both people                      | the call stopped ringing or ended (see reasons below)                      |
+| Event              | Payload                                             | Sent to                                         | When                                                                                                          |
+| ------------------ | --------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `session:ready`    | none                                                | this socket only                                | the socket has joined its rooms: start the catch-up (also sent after the server recovers from a Redis outage) |
+| `message:new`      | `message`                                           | `chat:<id>` (including the sender's other tabs) | a message was stored                                                                                          |
+| `chat:new`         | `chat`                                              | `user:<id>` of every member                     | a direct chat or group was created with you in it                                                             |
+| `chat:removed`     | `{ chatId }`                                        | `user:<you>`                                    | you left a group (on all your tabs)                                                                           |
+| `chat:member_left` | `{ chatId, userId }`                                | `chat:<id>`                                     | someone else left a group you are in                                                                          |
+| `receipt`          | `{ chatId, userId, lastDeliveredSeq, lastReadSeq }` | `chat:<id>`                                     | a member's delivered/read position moved forward (never for no change)                                        |
+| `typing`           | `{ chatId, userId, typing }`                        | `chat:<id>` except the typing socket            | relayed from a member                                                                                         |
+| `presence`         | `presence`                                          | `user:<friend>` for each friend                 | a user's first socket connected, or their last one disconnected                                               |
+| `notification:new` | `notification`                                      | `user:<recipient>`                              | a notification was stored                                                                                     |
+| `friends:changed`  | none                                                | `user:<id>` of both people                      | a request was sent, accepted, rejected or cancelled, or someone unfriended                                    |
+| `call:incoming`    | `call`                                              | `user:<callee>` (every tab)                     | someone is calling you                                                                                        |
+| `call:accepted`    | `{ callId }`                                        | the caller's calling socket only                | the callee answered: start WebRTC (send the offer)                                                            |
+| `call:signal`      | `{ callId, data: signal }`                          | the other socket of the call only               | relayed offer, answer or ICE candidate                                                                        |
+| `call:ended`       | `{ callId, status, reason }`                        | `user:<id>` of both people                      | the call stopped ringing or ended (see reasons below)                                                         |
 
 **Shapes** (same as REST):
 
@@ -185,10 +192,17 @@ Rules worth knowing:
   waits for a missing number.
 - The client keeps every message once, matched by `id` and by `clientMessageId`, so the ack and
   the broadcast of the same message show up once.
-- A socket that was disconnected missed events. On every (re)connect the client asks REST for
+- A socket that was disconnected missed events. On every (re)connect the client resends anything
+  still in its outbox, with the **same** `clientMessageId`.
+- When the server sends `session:ready`, the client asks REST for
   `GET /api/chats/:id/messages?after=<highest seq it has>` for each cached chat, and refetches the
-  chat list, notifications and friend lists. Then it resends anything still in its outbox, with
-  the **same** `clientMessageId`.
+  chat list, notifications and friend lists.
+- It waits for `session:ready`, not for `connect`. The server needs a database read to join the
+  socket to its chat rooms. A message stored in that gap, after an early catch-up query but before
+  the join, would be missed by both (fixed in M7, [ADR 0031](adr/0031-running-several-instances.md)).
+- With several API instances, the server also sends `session:ready` to its open sockets when
+  Redis comes back after an outage. Messages from other instances were stored but not delivered
+  live meanwhile, and the catch-up fetches them.
 
 ```mermaid
 sequenceDiagram
@@ -197,8 +211,10 @@ sequenceDiagram
     Note over C,S: connection drops, messages 8 and 9 are sent meanwhile
     C->>S: connect (auth.token)
     S-->>C: connected
-    C->>S: GET /api/chats/:id/messages?after=7
-    S-->>C: [8, 9]
     C->>S: message:send (outbox item, same clientMessageId)
+    Note over S: join user:<id> and chat:<id> rooms (database read)
+    S-->>C: session:ready
     S-->>C: ack { ok, message }
+    C->>S: GET /api/chats/:id/messages?after=7
+    S-->>C: [8, 9, and the resent message]
 ```
