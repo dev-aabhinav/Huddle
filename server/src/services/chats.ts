@@ -306,13 +306,24 @@ export function createChatService(deps: {
       }
       if (!input.text && !input.image) throw badRequest('EMPTY_MESSAGE', 'Message is empty');
 
-      // Direct chats: only while still friends. (Groups: membership is enough.)
-      const chatInfo = await loadChat(chatId, userId);
+      // Membership, then (direct chats) "still friends?". The friend check also returns the
+      // sender's name and avatar for the message view, so the new message is never read back
+      // from the database (M7: 9 round trips per message down to 6, measured in bench/).
+      const chatInfo = await Chat.findOne({ _id: chatId, 'members.user': userId })
+        .select('type members.user')
+        .lean();
+      if (!chatInfo) throw notFoundError('CHAT_NOT_FOUND', 'Chat not found');
+      let sender: SummarySource | null;
       if (chatInfo.type === 'direct') {
         const other = chatInfo.members.find((m) => !m.user.equals(userId));
-        if (!other || !(await areFriends(userId, other.user))) {
-          throw forbidden('NOT_FRIENDS', 'You can only message your friends');
-        }
+        sender = other
+          ? await User.findOne({ _id: userId, friends: other.user })
+              .select(SUMMARY_FIELDS)
+              .lean<SummarySource>()
+          : null;
+        if (!sender) throw forbidden('NOT_FRIENDS', 'You can only message your friends');
+      } else {
+        sender = await User.findById(userId).select(SUMMARY_FIELDS).lean<SummarySource>();
       }
 
       let imagePublicId: string | null = null;
@@ -357,28 +368,59 @@ export function createChatService(deps: {
           return { message: await messageView(winner._id), duplicate: true };
         }
 
-        // Preview for the chat list, only if no newer message got there first.
+        // ONE update for two things (an update pipeline: each stage computes from the stored
+        // document, so the conditions run inside MongoDB, atomically):
+        //  - the chat-list preview, only if no newer message got there first;
+        //  - my own message counts as delivered to and read by me ($max: never backwards).
+        // $literal stops MongoDB from reading user text such as "$lastSeq" as a field name.
+        const preview = {
+          seq,
+          sender: saved.sender,
+          text: input.text.slice(0, 200),
+          hasImage: imagePublicId !== null,
+          createdAt: saved.createdAt,
+        };
         await Chat.updateOne(
-          { _id: chatId, $or: [{ lastMessage: null }, { 'lastMessage.seq': { $lt: seq } }] },
-          {
-            $set: {
-              lastMessage: {
-                seq,
-                sender: userId,
-                text: input.text.slice(0, 200),
-                hasImage: imagePublicId !== null,
-                createdAt: saved.createdAt,
+          { _id: chatId },
+          [
+            {
+              $set: {
+                lastMessage: {
+                  $cond: [
+                    { $lt: [{ $ifNull: ['$lastMessage.seq', 0] }, seq] },
+                    { $literal: preview },
+                    '$lastMessage',
+                  ],
+                },
+                members: {
+                  $map: {
+                    input: '$members',
+                    as: 'm',
+                    in: {
+                      $cond: [
+                        { $eq: ['$$m.user', saved.sender] },
+                        {
+                          $mergeObjects: [
+                            '$$m',
+                            {
+                              lastReadSeq: { $max: ['$$m.lastReadSeq', seq] },
+                              lastDeliveredSeq: { $max: ['$$m.lastDeliveredSeq', seq] },
+                            },
+                          ],
+                        },
+                        '$$m',
+                      ],
+                    },
+                  },
+                },
               },
             },
-          },
-        );
-        // My own message counts as delivered to and read by me.
-        await Chat.updateOne(
-          { _id: chatId, 'members.user': userId },
-          { $max: { 'members.$.lastReadSeq': seq, 'members.$.lastDeliveredSeq': seq } },
+          ],
+          { updatePipeline: true },
         );
 
-        const message = await messageView(saved._id);
+        // Built from what we just saved plus the sender loaded above: no read-back.
+        const message = toMessageView({ ...saved.toObject(), sender });
         hub.toChat(chatId, 'message:new', message);
         return { message, duplicate: false };
       } catch (err) {

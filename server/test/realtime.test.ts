@@ -125,6 +125,31 @@ describe('messages over the socket', () => {
     expect(await Message.countDocuments({ _id: ack.message.id })).toBe(1);
   });
 
+  it('updates the chat preview and my own read marker with the message, storing text as written', async () => {
+    const [a, b] = await friends();
+    const chatId = await openDirect(s, a, b);
+    const aSocket = await s.connect(a.accessToken);
+    // Text that looks like a MongoDB field path must stay plain text in the preview.
+    const first = await send(aSocket, chatId, '$lastSeq');
+    const second = await send(aSocket, chatId, '$$m');
+    expect(first.ok && second.ok).toBe(true);
+    if (!second.ok) return;
+
+    const chat = await Chat.findById(chatId).lean();
+    expect(chat?.lastMessage).toMatchObject({ seq: 2, text: '$$m', hasImage: false });
+    expect(chat?.lastMessage?.sender?.toString()).toBe(a.user.id);
+    const mine = chat?.members.find((m) => m.user.toString() === a.user.id);
+    const theirs = chat?.members.find((m) => m.user.toString() === b.user.id);
+    expect(mine).toMatchObject({ lastReadSeq: 2, lastDeliveredSeq: 2 });
+    expect(theirs).toMatchObject({ lastReadSeq: 0, lastDeliveredSeq: 0 });
+
+    // The live view is built without reading the message back: it must equal the stored one.
+    const history = await request(s.app).get(`/api/chats/${chatId}/messages`).set(auth(b));
+    expect(history.body.items.find((m: { id: string }) => m.id === second.message.id)).toEqual(
+      second.message,
+    );
+  });
+
   it('a resend with the same clientMessageId is acked with the same message and broadcast only once', async () => {
     const [a, b] = await friends();
     const chatId = await openDirect(s, a, b);
