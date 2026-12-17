@@ -128,10 +128,14 @@ export function attachSocketServer(
     // Joining rooms needs a database read. Handlers are registered synchronously below (so no
     // event that arrives meanwhile is dropped) and each waits for this promise first.
     const ready = (async () => {
+      // Count this connection FIRST, before any await. Otherwise, opening a new tab while closing
+      // the old one could let the old tab's disconnect run during our database read, see zero
+      // connections and tell friends "offline" although a tab is still open.
+      const cameOnline = await presence.connect(userId, socket.id);
       await socket.join(userRoom(userId));
       const chatIds = await chats.chatIdsOf(userId);
       if (chatIds.length > 0) await socket.join(chatIds.map(chatRoom));
-      if (await presence.connect(userId, socket.id)) await broadcastPresence(userId, true, null);
+      if (cameOnline) await broadcastPresence(userId, true, null);
     })().catch((err: unknown) => {
       logger.error({ err, userId }, 'Socket setup failed');
       socket.disconnect(true);

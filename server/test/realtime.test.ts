@@ -184,18 +184,17 @@ describe('typing, receipts and catch-up', () => {
     await send(aSocket, chatId, 'one');
     await send(aSocket, chatId, 'two');
 
-    const receipts = collect(aSocket, 'receipt', 500);
+    // Wait for the specific event instead of a fixed time window: a slow CI machine can take
+    // longer than any window we pick.
+    const read = nextEvent(aSocket, 'receipt', (r) => r.lastReadSeq === 2);
     bSocket.emit('message:delivered', { chatId, seq: 2 });
     await bSocket.timeout(2000).emitWithAck('message:read', { chatId, seq: 2 });
-    await bSocket.timeout(2000).emitWithAck('message:read', { chatId, seq: 2 }); // no change
-    const seen = await receipts;
-    expect(seen.at(-1)).toEqual({
-      chatId,
-      userId: b.user.id,
-      lastDeliveredSeq: 2,
-      lastReadSeq: 2,
-    });
-    expect(seen.filter((r) => r.lastReadSeq === 2)).toHaveLength(1);
+    expect(await read).toEqual({ chatId, userId: b.user.id, lastDeliveredSeq: 2, lastReadSeq: 2 });
+
+    // Reading the same position again changes nothing, so nothing is broadcast.
+    const repeats = collect(aSocket, 'receipt');
+    await bSocket.timeout(2000).emitWithAck('message:read', { chatId, seq: 2 });
+    expect(await repeats).toEqual([]);
   });
 
   it('after going offline, `after=<last seq seen>` returns exactly what was missed', async () => {
@@ -233,7 +232,7 @@ describe('presence', () => {
     // A second tab is not "coming online" again, and closing one of two tabs is not "offline".
     const noise = collect(aSocket, 'presence');
     const bTab2 = await s.connect(b.accessToken);
-    bTab1.disconnect();
+    bTab1.disconnect(); // right away, while tab 2's setup may still be reading the database
     expect((await noise).filter((p) => p.userId === b.user.id)).toEqual([]);
 
     const offline = nextEvent(aSocket, 'presence', (p) => p.userId === b.user.id);
