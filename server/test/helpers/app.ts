@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { expect } from 'vitest';
-import { createApp } from '../../src/app.js';
+import { buildApp } from '../../src/app.js';
 import { loadEnv } from '../../src/config/env.js';
 import { createLogger } from '../../src/lib/logger.js';
 import type { RateLimitConfig } from '../../src/middleware/rateLimits.js';
@@ -35,7 +35,7 @@ export function createTestApp(
 ) {
   const email = new ConsoleEmailSender(silentLogger);
   const media = options.media === undefined ? new FakeMediaStore() : options.media;
-  const app = createApp({
+  const { app, hub, chats } = buildApp({
     env: testEnv,
     logger: silentLogger,
     email,
@@ -50,7 +50,7 @@ export function createTestApp(
       ...options.rateLimits,
     },
   });
-  return { app, email, media };
+  return { app, email, media, hub, chats };
 }
 
 export type TestApp = ReturnType<typeof createTestApp>;
