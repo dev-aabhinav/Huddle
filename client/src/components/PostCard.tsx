@@ -53,8 +53,16 @@ export function PostCard({
 
       {post.images.length > 0 && (
         <div className={`grid gap-2 ${post.images.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-          {post.images.map((img) => (
-            <a key={img.full} href={img.full} target="_blank" rel="noreferrer">
+          {post.images.map((img, i) => (
+            // The image itself has no description (posts don't collect alt text yet), so the
+            // link carries a name; without one a screen reader would announce an empty link.
+            <a
+              key={img.full}
+              href={img.full}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Open image ${i + 1} of ${post.images.length} full size`}
+            >
               <img
                 src={post.images.length > 1 ? img.thumb : img.feed}
                 alt=""
