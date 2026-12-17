@@ -64,3 +64,23 @@ username))`. The secret stays on the servers; a leaked pair expires after `TURN_
 - **Still open:** Cloudflare's credentials come from an API call, not from a shared secret, so M8
   adds a second credential source next to the coturn one. Status stays **Proposed** until the
   owner approves creating the Cloudflare account.
+
+## Amendment (M8, 2026-12-17)
+
+- **Built:** `createIceServerProvider` (`server/src/services/iceServers.ts`) picks the credential
+  source from the environment: coturn's shared secret (`TURN_URLS` + `TURN_SECRET`) locally, or
+  Cloudflare (`CLOUDFLARE_TURN_KEY_ID` + `CLOUDFLARE_TURN_API_TOKEN`) in production. Startup
+  refuses half a pair, or both setups at once.
+- **Cloudflare flow:** for each `GET /api/calls/ice-servers` the API sends
+  `POST https://rtc.live.cloudflare.com/v1/turn/keys/<key id>/credentials/generate-ice-servers`
+  with the API token and `{ "ttl": TURN_TTL_SECONDS }`, validates the answer with Zod and returns
+  it together with our STUN servers. The token never leaves the server.
+- **Port 53 URLs are dropped.** Cloudflare also offers TURN on port 53 (the DNS port); browsers
+  block or time out on it, so it only slows down connection setup.
+- **If Cloudflare fails** (timeout after 5 s, 401, unexpected shape), the endpoint logs a warning
+  and returns STUN only: most calls still connect, and the API never answers 500 for it.
+- **Tested** with a fake `fetch` (request shape, filtering, fallbacks, token not echoed).
+  Cloudflare's documentation site could not be reached from the build machine, so the request
+  shape was taken from Cloudflare's published examples; it will be checked against the real API
+  on the first deploy and recorded here.
+- Status stays **Proposed** until the owner creates the Cloudflare account.

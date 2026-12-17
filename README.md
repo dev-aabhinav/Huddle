@@ -22,16 +22,16 @@ and WebRTC.
 
 ## Features
 
-| Feature                                                                                                                                                                            | Status        |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| Accounts: sign-up with email code, login, refresh rotation with reuse detection, logout (one/all devices), password reset/change, delete account, rate limits                      | **done (M1)** |
-| Profiles with privacy, avatars (Cloudinary, resized per use), friend requests, suggestions, user search                                                                            | **done (M2)** |
-| Feed with images, likes, comments; 24-hour stories with viewers                                                                                                                    | **done (M3)** |
-| React + Redux Toolkit web app: sign-up/login, feed, composer, stories, profiles, friends, search, settings, dark mode                                                              | **done (M4)** |
-| Real-time chat over Socket.IO: 1:1 and groups, image messages, delivered/seen receipts, typing, presence, unread counts, offline outbox and reconnect catch-up; live notifications | **done (M5)** |
-| 1:1 video and voice calls over WebRTC: Socket.IO signaling, STUN/TURN with short-lived credentials, mute/camera controls, call history, missed-call notifications                  | **done (M6)** |
-| Several API instances behind Nginx: Socket.IO Redis adapter, shared presence and rate limits, survives a Redis outage; Docker images; Socket.IO load generator                     | **done (M7)** |
-| Live deployment                                                                                                                                                                    | planned (M8)  |
+| Feature                                                                                                                                                                            | Status           |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Accounts: sign-up with email code, login, refresh rotation with reuse detection, logout (one/all devices), password reset/change, delete account, rate limits                      | **done (M1)**    |
+| Profiles with privacy, avatars (Cloudinary, resized per use), friend requests, suggestions, user search                                                                            | **done (M2)**    |
+| Feed with images, likes, comments; 24-hour stories with viewers                                                                                                                    | **done (M3)**    |
+| React + Redux Toolkit web app: sign-up/login, feed, composer, stories, profiles, friends, search, settings, dark mode                                                              | **done (M4)**    |
+| Real-time chat over Socket.IO: 1:1 and groups, image messages, delivered/seen receipts, typing, presence, unread counts, offline outbox and reconnect catch-up; live notifications | **done (M5)**    |
+| 1:1 video and voice calls over WebRTC: Socket.IO signaling, STUN/TURN with short-lived credentials, mute/camera controls, call history, missed-call notifications                  | **done (M6)**    |
+| Several API instances behind Nginx: Socket.IO Redis adapter, shared presence and rate limits, survives a Redis outage; Docker images; Socket.IO load generator                     | **done (M7)**    |
+| Live deployment: Render (API), Vercel (web), Atlas, Brevo, Cloudinary, Cloudflare TURN; deploys gated on CI                                                                        | in progress (M8) |
 
 ## Measured results
 

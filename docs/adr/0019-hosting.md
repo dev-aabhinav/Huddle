@@ -54,3 +54,19 @@ with Docker Compose (M7) and documented honestly as such.
 for the API, Atlas for MongoDB, Upstash for Redis and Vercel for the static frontend. Production is
 one instance because of free-tier limits, and I'm upfront about that: the two-instance Redis setup
 is demonstrated in Docker Compose."
+
+## Amendment (M8, 2026-12-17)
+
+- Free tiers re-checked on 2026-12-17: unchanged from the list above. Cloudflare TURN: first
+  1,000 GB/month free, then $0.05/GB. Brevo: 300 emails/day. Cloudinary: 25 credits/month.
+- **Config as code:** `render.yaml` (Render Blueprint) describes the API service: Docker build
+  from `server/Dockerfile`, free plan, Singapore region (closest to India), health check
+  `/api/health/ready`, env var names. Secret values are typed into the dashboard.
+- **Regions:** Render Singapore; pick the Atlas and Upstash regions closest to it (AWS
+  ap-southeast-1 if offered on the free tier), since every request crosses from Render to them.
+- **Two origins:** the frontend is on Vercel and the API on Render. REST goes through a same-origin
+  `/api` rewrite on Vercel, so the refresh cookie stays first-party. Sockets connect straight to
+  Render (`VITE_SOCKET_URL`), because a rewrite cannot carry a WebSocket; they authenticate with
+  the access token, not the cookie, so no third-party cookie is needed. `CLIENT_ORIGIN` lets the
+  Vercel origin through CORS.
+- **Client IPs:** see the `TRUST_PROXY_HOPS` entry in `docs/SECURITY.md`.
