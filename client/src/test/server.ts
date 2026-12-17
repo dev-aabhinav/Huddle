@@ -49,6 +49,8 @@ export const handlers = [
   http.get('*/api/friends/requests/outgoing', () => HttpResponse.json({ items: [] })),
   http.get('*/api/friends/suggestions', () => HttpResponse.json({ items: [] })),
   http.get('*/api/friends', () => HttpResponse.json({ items: [], nextCursor: null })),
+  http.get('*/api/chats', () => HttpResponse.json({ items: [], nextCursor: null })),
+  http.get('*/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
 ];
 
 export const server = setupServer(...handlers);
