@@ -82,6 +82,54 @@ function createWindowLimiter(max: number, windowMs: number): WindowLimiter {
  * doesn't exist (SET ... PX NX), then INCR it. The key disappears when the window ends.
  * If Redis fails, the message is allowed (fail open) and the error logged.
  */
+/**
+ * A warning for a failure that repeats on every message (Redis down at 1,000 messages a second
+ * would otherwise write 1,000 log lines a second). Logs at most once per interval, with how many
+ * were skipped since the last line.
+ */
+function throttledWarn(logger: Logger, msg: string, intervalMs = 10_000) {
+  let last = 0;
+  let skipped = 0;
+  return (err: unknown) => {
+    const now = Date.now();
+    if (now - last < intervalMs) {
+      skipped++;
+      return;
+    }
+    logger.warn({ err, skipped }, msg);
+    last = now;
+    skipped = 0;
+  };
+}
+
+/**
+ * The Redis adapter publishes every broadcast WITHOUT waiting for the result (fire and forget).
+ * While Redis is unreachable each of those publishes fails, nothing handles the failure, and
+ * Node.js stops the whole process on an unhandled promise rejection. Found in M7 by killing
+ * Redis during a load test: both API instances crashed and dropped every connection.
+ *
+ * This hands the adapter the same client with one change: a failed publish is logged and
+ * swallowed. The local part of every broadcast still runs, so users on THIS instance keep
+ * chatting; only delivery to other instances stops until Redis is back (ADR 0031).
+ */
+export function withSafePublish(client: RedisConnections['client'], logger: Logger) {
+  const warn = throttledWarn(logger, 'Redis publish failed; other instances miss this event');
+  return new Proxy(client, {
+    get(target, prop) {
+      if (prop === 'publish') {
+        return (...args: Parameters<typeof target.publish>) =>
+          target.publish(...args).catch((err: unknown) => {
+            warn(err);
+            return 0; // "delivered to 0 subscribers", what Redis would say with no listeners
+          });
+      }
+      const value: unknown = Reflect.get(target, prop, target);
+      // Bind methods to the real client: ioredis keeps its state on `this`.
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 function createRedisWindowLimiter(
   redis: RedisConnections,
   name: string,
@@ -89,6 +137,7 @@ function createRedisWindowLimiter(
   windowMs: number,
   logger: Logger,
 ): WindowLimiter {
+  const warn = throttledWarn(logger, 'Socket rate limit check failed; allowing');
   return {
     async allow(key: string): Promise<boolean> {
       const redisKey = `${redis.namespace}:sl:${name}:${key}`;
@@ -101,7 +150,7 @@ function createRedisWindowLimiter(
         const count = Number(results?.[1]?.[1] ?? 0);
         return count <= max;
       } catch (err) {
-        logger.warn({ err }, 'Socket rate limit check failed; allowing');
+        warn(err);
         return true;
       }
     },
@@ -181,8 +230,37 @@ export function attachSocketServer(
 
   if (redis) {
     io.adapter(
-      createAdapter(redis.client, redis.subscriber, { key: `${redis.namespace}:socket.io` }),
+      createAdapter(withSafePublish(redis.client, logger), redis.subscriber, {
+        key: `${redis.namespace}:socket.io`,
+      }),
     );
+
+    // After a Redis outage, put things right once it is back (ADR 0031). The sockets stayed
+    // connected to THIS instance the whole time, so their clients never reconnected and never
+    // asked "what did I miss?". Meanwhile, messages from other instances weren't delivered, and
+    // a Redis that restarted empty has forgotten who is online.
+    let redisWasLost = false;
+    redis.client.on('close', () => {
+      redisWasLost = true;
+    });
+    redis.client.on('ready', () => {
+      if (!redisWasLost) return;
+      redisWasLost = false;
+      void recoverAfterRedisOutage().catch((err: unknown) =>
+        logger.warn({ err }, 'Recovery after the Redis outage failed'),
+      );
+    });
+  }
+
+  async function recoverAfterRedisOutage() {
+    const sockets = await io.local.fetchSockets();
+    const backOnline = await presence.restore(
+      sockets.map((s) => ({ userId: s.data.userId, socketId: s.id })),
+    );
+    for (const userId of backOnline) await broadcastPresence(userId, true, null);
+    // The same signal as after a reconnect: clients run their catch-up (ADR 0021).
+    io.local.emit('session:ready');
+    logger.info({ sockets: sockets.length }, 'Recovered after a Redis outage');
   }
 
   /**

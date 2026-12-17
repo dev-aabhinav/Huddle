@@ -18,6 +18,11 @@ export interface PresenceStore {
   /** Returns true if this was the user's last connection (they just went offline). */
   disconnect(userId: string, socketId: string): Promise<boolean>;
   isOnline(userId: string): Promise<boolean>;
+  /**
+   * Write this instance's open sockets back after the store lost them (Redis restarted
+   * empty). Returns the users counted as online again, so their friends can be told.
+   */
+  restore(entries: { userId: string; socketId: string }[]): Promise<string[]>;
   /** Stop background work (Redis heartbeat). */
   close(): Promise<void>;
 }
@@ -40,6 +45,10 @@ export function createMemoryPresence(): PresenceStore {
     },
     async isOnline(userId) {
       return (sockets.get(userId)?.size ?? 0) > 0;
+    },
+    // Process memory can't be lost while the process lives: nothing to restore.
+    async restore() {
+      return [];
     },
     async close() {},
   };
@@ -138,6 +147,19 @@ export function createRedisPresence(
     },
     async isOnline(userId) {
       return (await prune(userId)) > 0;
+    },
+    async restore(entries) {
+      // Heartbeat FIRST: until it exists, other instances would see these entries as belonging
+      // to a dead instance and prune them straight away.
+      await beat();
+      const online = new Set<string>();
+      for (const { userId, socketId } of entries) {
+        const [, count] = await transaction((m) =>
+          m.hset(userKey(userId), socketId, instanceId).hlen(userKey(userId)),
+        );
+        if (count === 1) online.add(userId);
+      }
+      return [...online];
     },
     async close() {
       clearInterval(heartbeat);

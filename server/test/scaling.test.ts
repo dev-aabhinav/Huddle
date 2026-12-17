@@ -289,3 +289,49 @@ describe('Redis presence after an instance crash', () => {
     await Promise.all([survivor.close(), late.close()]);
   });
 });
+
+describe('when Redis goes away', () => {
+  it('the instance keeps serving its own sockets, then recovers when Redis is back', async () => {
+    // Its own instance and namespace: this test breaks its Redis connection on purpose.
+    const ns = `test-${randomUUID()}`;
+    const c = await startRealtimeServer({ redisNamespace: ns });
+    const outside = await connectRedis(REDIS_URL_TEST, silent, ns);
+    try {
+      const x = await signupAndVerify(c);
+      const y = await signupAndVerify(c);
+      await befriend(c, x, y);
+      const chatId = await openDirect(c, x, y);
+      const xSocket = await c.connect(x.accessToken);
+      const ySocket = await c.connect(y.accessToken);
+
+      // Like Redis vanishing: from now on every command on this connection fails at once,
+      // including the adapter's fire-and-forget publish of the broadcast below. Unhandled,
+      // that failure ends the process (and Vitest reports it as an unhandled rejection).
+      c.redis!.client.disconnect();
+
+      const received = nextEvent(ySocket, 'message:new');
+      const ack = await xSocket.emitWithAck('message:send', {
+        chatId,
+        clientMessageId: randomUUID(),
+        text: 'still here',
+      });
+      expect(ack.ok).toBe(true); // the shared message limit fails open
+      expect((await received).text).toBe('still here'); // same-instance delivery still works
+
+      // Redis comes back EMPTY (restarted without saved data): nobody is listed as online.
+      await outside.client.del(`${ns}:presence:${x.user.id}`, `${ns}:presence:${y.user.id}`);
+      expect(await outside.client.exists(`${ns}:presence:${x.user.id}`)).toBe(0);
+
+      // Reconnecting: the open sockets are listed again, and told to catch up on what other
+      // instances sent meanwhile (the client runs its catch-up on session:ready).
+      const resync = nextEvent(ySocket, 'session:ready');
+      await c.redis!.client.connect();
+      await resync;
+      expect(await c.presence.isOnline(x.user.id)).toBe(true);
+      expect(await outside.client.hlen(`${ns}:presence:${y.user.id}`)).toBe(1);
+    } finally {
+      await c.close();
+      await outside.close();
+    }
+  });
+});

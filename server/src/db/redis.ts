@@ -34,6 +34,10 @@ export async function connectRedis(
     // Fail a command after 3 reconnect attempts instead of queueing it forever while Redis is
     // down: a rate-limit check should error (and be handled), not hang the request.
     maxRetriesPerRequest: 3,
+    // While disconnected, fail commands AT ONCE instead of queueing them until Redis is back.
+    // Every caller has a fallback (limits fail open, presence errors are caught), so a user's
+    // message should not wait seconds for a dead dependency (measured in M7, ADR 0031).
+    enableOfflineQueue: false,
     // Reconnect with a growing delay, capped at 2 s.
     retryStrategy: (times: number) => Math.min(times * 200, 2_000),
     // Don't connect in the constructor; connect() below waits for it, so a wrong URL fails at
