@@ -1,0 +1,76 @@
+# Huddle with TWO API instances behind Nginx, sharing MongoDB and Redis (ADR 0007, ADR 0031).
+# A local demonstration and load-test target, not production (production runs one instance on a
+# free tier, ADR 0019). Run from the repository root:
+#
+#   docker compose -f deploy/docker-compose.scale.yml up -d --build --wait
+#   open http://localhost:8080                       (stop: ... down; add -v to delete data)
+#
+# Behind a TLS-inspecting proxy, build the two images first with its CA and then start without
+# --build (see deploy/README.md).
+#
+# Its own project name, network, database and ports, so it never touches the development stack.
+name: huddle-scale
+
+x-api: &api
+  image: huddle-scale-api
+  build:
+    context: ..
+    dockerfile: server/Dockerfile
+  restart: unless-stopped
+  depends_on:
+    mongo: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  environment:
+    # development: plain HTTP (no Secure cookie) and sign-up codes in the logs, since this local
+    # stack has no HTTPS and no email account. Production mode refuses both.
+    NODE_ENV: development
+    PORT: '4000'
+    LOG_LEVEL: info
+    MONGO_URL: mongodb://mongo:27017/huddle_scale
+    REDIS_URL: redis://redis:6379
+    CLIENT_ORIGIN: http://localhost:8080
+    # Local placeholders for this demo stack only (like server/.env.example). Never reuse them.
+    JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-scale-demo-jwt-secret-0123456789abcdef}
+    CODE_HASH_SECRET: ${CODE_HASH_SECRET:-local-scale-demo-code-secret-0123456789abcde}
+    EMAIL_PROVIDER: console
+
+services:
+  api1: *api
+  api2: *api
+
+  web:
+    image: huddle-scale-web
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    depends_on:
+      api1: { condition: service_healthy }
+      api2: { condition: service_healthy }
+    ports:
+      - '8080:80'
+
+  mongo:
+    image: mongo:8.0
+    # Published on other ports than the dev stack, for the load test's setup and checks.
+    ports:
+      - '27018:27017'
+    volumes:
+      - scale-mongo:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping").ok']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - '6380:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  scale-mongo:

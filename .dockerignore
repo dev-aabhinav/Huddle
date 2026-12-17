@@ -1,0 +1,11 @@
+# Keep the Docker build context small and free of secrets: only source files are sent.
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/.env.*
+!**/.env.example
+.git
+playwright-report
+test-results
+bench/tmp

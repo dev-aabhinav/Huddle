@@ -16,7 +16,12 @@ import { connectRedis } from './db/redis.js';
  */
 async function main() {
   const env = loadEnv();
-  const logger = createLogger({ level: env.LOG_LEVEL, pretty: env.NODE_ENV === 'development' });
+  // Human-friendly logs only for a developer at a terminal; containers (no TTY) log JSON lines,
+  // which log collectors can parse (and pino-pretty, a dev dependency, isn't installed there).
+  const logger = createLogger({
+    level: env.LOG_LEVEL,
+    pretty: env.NODE_ENV === 'development' && process.stdout.isTTY,
+  });
   await connectMongo(env.MONGO_URL);
   // With REDIS_URL, this process can run next to other instances (ADR 0007, ADR 0031).
   const redis = env.REDIS_URL ? await connectRedis(env.REDIS_URL, logger) : null;
