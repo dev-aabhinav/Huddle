@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
 /**
@@ -34,7 +35,7 @@ export default defineConfig({
   webServer: [
     {
       command: 'npx tsx src/server.ts',
-      cwd: './server',
+      cwd: path.join(import.meta.dirname, 'server'),
       url: 'http://localhost:4000/api/health',
       reuseExistingServer: false,
       timeout: 60_000,
@@ -55,7 +56,7 @@ export default defineConfig({
     },
     {
       command: 'npx vite --port 5173 --strictPort',
-      cwd: './client',
+      cwd: path.join(import.meta.dirname, 'client'),
       url: 'http://localhost:5173',
       reuseExistingServer: false,
       timeout: 60_000,
