@@ -25,6 +25,7 @@ export const api = createApi({
     'Chats',
     'Chat',
     'Messages',
+    'Calls',
     'Notifications',
   ],
   endpoints: () => ({}),

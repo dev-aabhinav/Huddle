@@ -31,6 +31,22 @@ export const MAX_SEND_ATTEMPTS = 3;
 const TYPING_EXPIRY_MS = 6000;
 /** Give up re-authenticating after this many refused connections in a row. */
 const MAX_AUTH_RETRIES = 3;
+/** Refresh the access token this long before it expires, so the socket is never closed for it. */
+const REFRESH_BEFORE_EXPIRY_MS = 60_000;
+
+/**
+ * When a JWT expires, read from its payload (ms since 1970). Only READ: the browser can't and
+ * needn't verify the signature; the server does that when the token is used.
+ */
+export function tokenExpiry(token: string): number | null {
+  try {
+    const payload = token.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/');
+    const { exp } = JSON.parse(atob(payload)) as { exp?: number };
+    return typeof exp === 'number' ? exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The real socket. `auth` is a function, so every (re)connection sends the CURRENT access token
@@ -72,6 +88,33 @@ export function createRealtime(
   const inFlight = new Set<string>();
   const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const watchedPresence = new Set<string>();
+
+  // ---- keeping the socket's token fresh (ADR 0029 amendment) ---------------------------------
+  // The server closes a socket when its token expires. Instead of letting that happen every
+  // 15 minutes (which would cut a video call), refresh a minute early and hand the new token to
+  // the open connection with `auth:refresh`.
+  let lastToken: string | null = null;
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function scheduleRefresh() {
+    clearTimeout(refreshTimer);
+    const token = getState().auth.accessToken;
+    const expiresAt = token ? tokenExpiry(token) : null;
+    if (!wanted || !expiresAt) return;
+    refreshTimer = setTimeout(
+      () => void refreshSession(dispatch),
+      Math.max(0, expiresAt - Date.now() - REFRESH_BEFORE_EXPIRY_MS),
+    );
+  }
+
+  // Any new token (this timer, or a REST call that refreshed after a 401) goes to the socket.
+  store.subscribe(() => {
+    const token = getState().auth.accessToken;
+    if (token === lastToken) return;
+    lastToken = token;
+    if (token && socket.connected) socket.emit('auth:refresh', { token });
+    scheduleRefresh();
+  });
 
   // ---- applying incoming data to the cache ------------------------------------------------
 
@@ -156,6 +199,9 @@ export function createRealtime(
 
   socket.on('connect', () => {
     authRetries = 0;
+    // The handshake just used the current token.
+    lastToken = getState().auth.accessToken;
+    scheduleRefresh();
     dispatch(connectionChanged('connected'));
     void catchUp();
     flushOutbox();
@@ -279,6 +325,7 @@ export function createRealtime(
 
     stop() {
       wanted = false;
+      clearTimeout(refreshTimer);
       socket.disconnect();
       dispatch(connectionChanged('disconnected'));
     },

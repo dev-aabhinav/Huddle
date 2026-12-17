@@ -1,4 +1,13 @@
-import type { AppNotification, Chat, Message } from '../api/types';
+import type {
+  AppNotification,
+  CallEndReason,
+  CallKind,
+  CallRecord,
+  CallStatus,
+  Chat,
+  Message,
+  SignalData,
+} from '../api/types';
 
 /**
  * The Socket.IO events, mirroring server/src/realtime/events.ts (and docs/SOCKET_EVENTS.md).
@@ -30,6 +39,10 @@ export interface ServerToClientEvents {
   presence: (info: PresenceInfo) => void;
   'notification:new': (notification: AppNotification) => void;
   'friends:changed': () => void;
+  'call:incoming': (call: CallRecord) => void;
+  'call:accepted': (data: { callId: string }) => void;
+  'call:ended': (data: { callId: string; status: CallStatus; reason: CallEndReason }) => void;
+  'call:signal': (data: { callId: string; data: SignalData }) => void;
 }
 
 export interface ClientToServerEvents {
@@ -44,4 +57,16 @@ export interface ClientToServerEvents {
     data: { userIds: string[] },
     ack: (res: Ack<{ items: PresenceInfo[] }>) => void,
   ) => void;
+  'auth:refresh': (
+    data: { token: string },
+    ack?: (res: Ack<{ expiresAt: string }>) => void,
+  ) => void;
+  'call:invite': (
+    data: { calleeId: string; kind: CallKind },
+    ack: (res: Ack<{ call: CallRecord }>) => void,
+  ) => void;
+  'call:accept': (data: { callId: string }, ack?: (res: Ack) => void) => void;
+  'call:decline': (data: { callId: string }, ack?: (res: Ack) => void) => void;
+  'call:hangup': (data: { callId: string }, ack?: (res: Ack) => void) => void;
+  'call:signal': (data: { callId: string; data: SignalData }) => void;
 }

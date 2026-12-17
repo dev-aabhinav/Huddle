@@ -147,7 +147,7 @@ export interface Message {
 }
 
 export type NotificationType =
-  'friend_request' | 'friend_accepted' | 'post_liked' | 'post_commented';
+  'friend_request' | 'friend_accepted' | 'post_liked' | 'post_commented' | 'call_missed';
 
 export interface AppNotification {
   id: string;
@@ -156,4 +156,32 @@ export interface AppNotification {
   postId: string | null;
   read: boolean;
   createdAt: string;
+}
+
+// ---- Calls (M6) ----------------------------------------------------------------------------
+
+export type CallKind = 'audio' | 'video';
+export type CallStatus = 'ringing' | 'ongoing' | 'ended' | 'missed' | 'declined' | 'busy';
+export type CallEndReason =
+  'declined' | 'cancelled' | 'timeout' | 'hangup' | 'disconnected' | 'answered_elsewhere';
+
+/** A call as I see it (the server's CallView). */
+export interface CallRecord {
+  id: string;
+  kind: CallKind;
+  status: CallStatus;
+  direction: 'outgoing' | 'incoming';
+  peer: UserSummary | null;
+  createdAt: string;
+  answeredAt: string | null;
+  endedAt: string | null;
+}
+
+/** WebRTC setup data relayed by the server between the two browsers. */
+export type SignalData =
+  { type: 'offer' | 'answer'; sdp: string } | { type: 'candidate'; candidate: RTCIceCandidateInit };
+
+export interface IceServersResponse {
+  iceServers: RTCIceServer[];
+  ttlSeconds: number;
 }
