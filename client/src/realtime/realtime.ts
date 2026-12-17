@@ -203,8 +203,15 @@ export function createRealtime(
     lastToken = getState().auth.accessToken;
     scheduleRefresh();
     dispatch(connectionChanged('connected'));
-    void catchUp();
+    // Sends wait on the server until the socket is set up, so the outbox can go right away.
     flushOutbox();
+  });
+
+  // Catch-up waits for the server's "you are in your rooms" signal. Starting it on 'connect'
+  // left a gap: a message stored after the catch-up query but before the room join arrived
+  // neither way (found in M7, where Redis made the server's setup a little slower).
+  socket.on('session:ready', () => {
+    void catchUp();
     void fetchPresence([...watchedPresence]);
   });
 

@@ -246,6 +246,27 @@ describe('conversation', () => {
     expect(within(log).getByText('hello 3')).toBeInTheDocument();
     expect(afterRequests).toContain(2);
   });
+
+  it('starts the catch-up only when the server says the socket is in its rooms', async () => {
+    const { stored, afterRequests } = setupChat([message(1)]);
+    const { log, socket, store } = await openChat();
+    await within(log).findByText('hello 1');
+    act(() => socket.drop());
+    stored.push(message(2));
+    const before = afterRequests.length; // the first connection's catch-up
+
+    act(() => {
+      socket.connect({ ready: false });
+    });
+    await waitFor(() => expect(store.getState().chat.connection).toBe('connected'));
+    // Connected, but the server hasn't confirmed the room joins yet: no catch-up so far.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(afterRequests.slice(before)).toEqual([]);
+
+    act(() => socket.serverEmit('session:ready'));
+    expect(await within(log).findByText('hello 2')).toBeInTheDocument();
+    expect(afterRequests.slice(before)).toEqual([1]);
+  });
 });
 
 describe('notifications', () => {

@@ -33,11 +33,15 @@ export class FakeSocket {
     return this;
   }
 
-  /** Connect "asynchronously", like the real thing. */
-  connect() {
+  /**
+   * Connect "asynchronously", like the real thing. The real server then sends session:ready once
+   * the socket is in its rooms; `{ ready: false }` holds that back so a test can send it later.
+   */
+  connect(options: { ready?: boolean } = {}) {
     queueMicrotask(() => {
       this.connected = true;
       this.fire('connect');
+      if (options.ready !== false) this.fire('session:ready');
     });
     return this;
   }

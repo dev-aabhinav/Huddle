@@ -39,6 +39,12 @@ export interface ServerToClientEvents {
   presence: (info: PresenceInfo) => void;
   'notification:new': (notification: AppNotification) => void;
   'friends:changed': () => void;
+  /**
+   * This socket is now in all its rooms. Sent once per connection, after setup. The client
+   * starts its catch-up only now: anything stored before the catch-up query is in its answer,
+   * anything stored after the room join is broadcast to it, so nothing falls in between.
+   */
+  'session:ready': () => void;
   'call:incoming': (call: CallRecord) => void;
   'call:accepted': (data: { callId: string }) => void;
   'call:ended': (data: { callId: string; status: CallStatus; reason: CallEndReason }) => void;
