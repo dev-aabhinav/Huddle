@@ -333,7 +333,7 @@ describe('chat list, unread counts and read receipts', () => {
 });
 
 describe('account deletion', () => {
-  it('removes direct chats, own group messages and group memberships', async () => {
+  it('removes direct chats, own group messages, group memberships and their message previews', async () => {
     const [a, b] = await friends();
     const c = await signupAndVerify(t);
     await befriend(t, a, c);
@@ -347,6 +347,7 @@ describe('account deletion', () => {
     const groupId = group.body.chat.id as string;
     await sendText(t, a, groupId, 'from a');
     await sendText(t, c, groupId, 'from c');
+    await sendText(t, a, groupId, 'a again'); // the group's chat-list preview is now a's text
 
     await request(app)
       .delete('/api/auth/account')
@@ -359,5 +360,7 @@ describe('account deletion', () => {
     expect(history.body.items.map((m: { text: string }) => m.text)).toEqual(['from c']);
     const chat = await request(app).get(`/api/chats/${groupId}`).set(auth(c));
     expect(chat.body.chat.members).toHaveLength(2);
+    // The preview must not keep showing the deleted user's words.
+    expect(chat.body.chat.lastMessage).toBeNull();
   });
 });

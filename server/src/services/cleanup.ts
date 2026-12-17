@@ -83,6 +83,9 @@ export async function deleteUserContent(
     logger,
   );
   await Chat.updateMany({ 'members.user': userId }, { $pull: { members: { user: userId } } });
+  // A group's chat-list preview is a copy of its newest message. If that was theirs, clear it,
+  // or the deleted user's words would stay visible there.
+  await Chat.updateMany({ 'lastMessage.sender': userId }, { $set: { lastMessage: null } });
   const empty = await Chat.find({ type: 'group', members: { $size: 0 } })
     .select('_id')
     .lean();
