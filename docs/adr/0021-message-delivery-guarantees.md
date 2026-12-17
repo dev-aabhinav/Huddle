@@ -31,7 +31,7 @@ Messages must also appear in the same order for everyone in a chat.
 6. **Client dedupe:** clients merge messages by `_id` / `clientMessageId`, so an ack and a broadcast
    of the same message render once.
 7. **Catch-up after reconnect:** for each open chat the client asks REST for messages with
-   `seq > lastSeqSeen`; there are no gaps, because `seq` is gap-free per chat.
+   `seq > lastSeqSeen`. This never depends on `seq` being gap-free (see the M5 amendment below).
 8. **Receipts:** delivered/read are tracked as "highest seq delivered/read" per member, which is one
    number per member instead of a flag per message.
 
@@ -52,6 +52,27 @@ Messages must also appear in the same order for everyone in a chat.
 - One extra write per message (the `$inc` on the chat). Very busy group chats contend on that one
   document; acceptable here, and discussed in `docs/SYSTEM_DESIGN.md`.
 - Clients need retry and dedupe logic (tested in M5).
+
+## Amendment (M5, 2026-12-17): what the implementation taught us
+
+- **`seq` can have gaps.** The number is taken (`$inc`) before the message is inserted. If the
+  insert then fails (database error, or a duplicate-key race with a retry of the same message),
+  that number is never used. Making `seq` gap-free would need a transaction around both writes
+  for every message. Gaps are harmless here because nothing waits for a missing number: catch-up
+  asks for `seq > N`, and display order only needs `seq` to increase.
+- **Unread counts can over-count by a gap.** The count is `lastSeq − lastReadSeq`, so a gap inside
+  the unread range adds one. Gaps need a failed write, so this is rare; reading the chat resets it
+  to zero. Accepted instead of counting documents on every chat-list load.
+- **Duplicates are checked before taking a number.** A retry first looks up
+  `(sender, clientMessageId)` and returns the stored message, so the common retry does not burn a
+  `seq`. The unique index still catches two copies arriving at the same moment.
+- **A reused `clientMessageId` in a different chat** is refused (`CLIENT_ID_REUSED`) instead of
+  returning a message from another chat.
+- **Membership is part of the `$inc` filter** (`{ _id, 'members.user': me }`), so someone removed
+  from a group cannot slip a message in between a membership check and the write.
+- **Image messages go over REST** (`POST /api/chats/:id/messages`, multipart), because Socket.IO
+  messages are capped at 64 KB and uploads already have limits, type checks and Cloudinary there.
+  They use the same `clientMessageId`, the same `send` code and the same `message:new` broadcast.
 
 ## How I would explain this in an interview
 
