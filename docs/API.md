@@ -268,6 +268,49 @@ The tray (`GET /api/stories`) lists your own group first, then people with unsee
 people whose stories you've all seen; within each, most recent first. Stories inside a group are
 oldest first (the order they are played).
 
+## Chats (`/api/chats`) 🔒
+
+Real-time sending, typing, receipts and presence use Socket.IO ([SOCKET_EVENTS.md](SOCKET_EVENTS.md)).
+REST covers loading, catch-up after a reconnect, creating chats and image messages.
+
+A **chat** and a **message** have the shapes listed in [SOCKET_EVENTS.md](SOCKET_EVENTS.md#server--client).
+A chat looks the same to every member; your unread count is `lastSeq − (your member).lastReadSeq`.
+Chats you are not a member of answer `404 CHAT_NOT_FOUND`, the same as a missing chat.
+
+| Method | Path                                            | Body                                                                                          | Success                                                                                        | Errors                                                                                                          |
+| ------ | ----------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/chats?limit=&cursor=`                     |                                                                                               | `200 { items: [chat], nextCursor }`, most recent activity first                                |                                                                                                                 |
+| POST   | `/api/chats/direct`                             | `{ username }`                                                                                | `201 { chat }` if created, `200 { chat }` if it already existed (one direct chat per pair)     | `400 CANNOT_CHAT_SELF`, `403 NOT_FRIENDS`, `404 USER_NOT_FOUND`                                                 |
+| POST   | `/api/chats/group`                              | `{ name: 1–60, memberIds: [id] (1–49 friends) }`                                              | `201 { chat }` (you are added; at most 50 members)                                             | `400 NO_MEMBERS`, `403 NOT_FRIENDS`                                                                             |
+| GET    | `/api/chats/:id`                                |                                                                                               | `200 { chat }`                                                                                 | `404 CHAT_NOT_FOUND`                                                                                            |
+| GET    | `/api/chats/:id/messages?limit=&before=&after=` |                                                                                               | `200 { items: [message], nextCursor }` (see below)                                             | `400` (both `before` and `after`), `404 CHAT_NOT_FOUND`                                                         |
+| POST   | `/api/chats/:id/messages`                       | multipart or JSON: `clientMessageId` (UUID), `text` ≤ 2,000, file `image` (JPEG/PNG/WebP/GIF) | `201 { message }`; `200 { message }` if this `clientMessageId` was already stored (idempotent) | `400 EMPTY_MESSAGE`, `400 CLIENT_ID_REUSED`, `403 NOT_FRIENDS`, `413`, `415`, `429`, `503 MEDIA_NOT_CONFIGURED` |
+| POST   | `/api/chats/:id/read`                           | `{ seq }`                                                                                     | `204` (moves your read position forward; never back)                                           | `404 CHAT_NOT_FOUND`                                                                                            |
+| POST   | `/api/chats/:id/leave`                          |                                                                                               | `204`; the last member out deletes the group, its messages and images                          | `400 CANNOT_LEAVE_DIRECT`, `404 CHAT_NOT_FOUND`                                                                 |
+
+**Messages paging** (`limit` 1–100, default 30; cursors here are plain `seq` numbers, not opaque):
+
+- no `before`/`after`: the newest messages, newest first. `nextCursor` is a `seq` to pass as `before`.
+- `before=N`: older history, messages with `seq < N`, newest first.
+- `after=N`: catch-up after a reconnect, messages with `seq > N`, **oldest first**, at most 100;
+  `nextCursor` is the `after` value for the next batch, `null` when you are up to date.
+
+Text-only messages are normally sent over the socket (`message:send`); this endpoint exists for
+images (and works for text too). Uploads share the 20-per-15-minutes upload limit.
+
+## Notifications (`/api/notifications`) 🔒
+
+A **notification** is `{ id, type, actor: summary | null, postId, read, createdAt }`. Types:
+`friend_request`, `friend_accepted`, `post_liked`, `post_commented`. You are never notified about
+your own actions, liking the same post twice creates one notification, and notifications are
+deleted after 90 days. New ones also arrive live as `notification:new`.
+
+| Method | Path                                | Success                                                   |
+| ------ | ----------------------------------- | --------------------------------------------------------- |
+| GET    | `/api/notifications?limit=&cursor=` | `200 { items: [notification], nextCursor }`, newest first |
+| GET    | `/api/notifications/unread-count`   | `200 { count }`                                           |
+| POST   | `/api/notifications/read`           | `204` (marks all as read)                                 |
+
 ## Planned
 
-Chats and messages (M5); calls (M6).
+Calls (M6).
