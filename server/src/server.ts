@@ -6,8 +6,9 @@ import { createEmailSender } from './services/email/index.js';
 import { createMediaStore } from './services/media/index.js';
 import { startStorySweeper } from './services/stories.js';
 import { buildApp } from './app.js';
-import { attachSocketServer } from './realtime/socket.js';
-import { createMemoryPresence } from './realtime/presence.js';
+import { attachSocketServer, socketHandlersIdle } from './realtime/socket.js';
+import { createMemoryPresence, createRedisPresence } from './realtime/presence.js';
+import { connectRedis } from './db/redis.js';
 
 /**
  * Process entry point: validate config, connect to the database, start listening,
@@ -17,6 +18,9 @@ async function main() {
   const env = loadEnv();
   const logger = createLogger({ level: env.LOG_LEVEL, pretty: env.NODE_ENV === 'development' });
   await connectMongo(env.MONGO_URL);
+  // With REDIS_URL, this process can run next to other instances (ADR 0007, ADR 0031).
+  const redis = env.REDIS_URL ? await connectRedis(env.REDIS_URL, logger) : null;
+  const presence = redis ? createRedisPresence(redis) : createMemoryPresence();
 
   const media = createMediaStore(env);
   const { app, hub, chats, calls } = buildApp({
@@ -24,6 +28,7 @@ async function main() {
     logger,
     email: createEmailSender(env, logger),
     media,
+    redis,
   });
   // Every 10 minutes, delete expired stories together with their images (ADR 0027).
   const stopSweeper = startStorySweeper(media, logger);
@@ -36,11 +41,14 @@ async function main() {
     hub,
     chats,
     calls,
-    presence: createMemoryPresence(),
+    presence,
+    redis,
   });
 
   server.listen(env.PORT, () => {
-    logger.info(`Huddle API listening on port ${env.PORT} (${env.NODE_ENV})`);
+    logger.info(
+      `Huddle API listening on port ${env.PORT} (${env.NODE_ENV}, ${redis ? 'Redis: multi-instance' : 'no Redis: single instance'})`,
+    );
   });
 
   // Hosting platforms send SIGTERM before stopping or redeploying a container; Ctrl+C sends
@@ -54,6 +62,10 @@ async function main() {
     // in-flight requests. (http's server.close() alone would wait forever: a WebSocket stays
     // open until someone closes it.) Clients reconnect on their own once we are back.
     void io.close(async () => {
+      // Let disconnect handlers finish their writes (presence, "offline") before closing.
+      await socketHandlersIdle(io);
+      await presence.close();
+      await redis?.close();
       await disconnectMongo();
       process.exit(0);
     });

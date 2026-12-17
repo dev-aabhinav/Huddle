@@ -2,12 +2,21 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { io as connectClient, type Socket } from 'socket.io-client';
 import type { ClientToServerEvents, ServerToClientEvents } from '../../src/realtime/events.js';
-import { createMemoryPresence } from '../../src/realtime/presence.js';
-import { attachSocketServer, type SocketLimits } from '../../src/realtime/socket.js';
+import { createMemoryPresence, createRedisPresence } from '../../src/realtime/presence.js';
+import { connectRedis } from '../../src/db/redis.js';
+import type { RateLimitConfig } from '../../src/middleware/rateLimits.js';
+import {
+  attachSocketServer,
+  socketHandlersIdle,
+  type SocketLimits,
+} from '../../src/realtime/socket.js';
 import { createTestApp, testEnv, type TestApp } from './app.js';
 import { createLogger } from '../../src/lib/logger.js';
 
 export type ClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+
+/** Redis for tests: the docker compose container locally, a service container in CI. */
+export const REDIS_URL_TEST = process.env.REDIS_URL_TEST ?? 'redis://localhost:6379';
 
 /**
  * A REAL server on a random free port: Express app + Socket.IO sharing one HTTP server, exactly
@@ -15,9 +24,27 @@ export type ClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
  * WebSocket (Supertest's in-memory trick only works for plain HTTP requests).
  */
 export async function startRealtimeServer(
-  options: { limits?: Partial<SocketLimits>; callRingMs?: number } = {},
+  options: {
+    limits?: Partial<SocketLimits>;
+    callRingMs?: number;
+    rateLimits?: Partial<RateLimitConfig>;
+    /**
+     * Run this instance against Redis (adapter, presence, shared limits), like one of several
+     * API processes. Instances started with the same namespace share rooms and counters; use a
+     * namespace unique to the test file so parallel files don't hear each other.
+     */
+    redisNamespace?: string;
+  } = {},
 ) {
-  const t = createTestApp({ callRingMs: options.callRingMs });
+  const redis = options.redisNamespace
+    ? await connectRedis(REDIS_URL_TEST, createLogger({ level: 'silent' }), options.redisNamespace)
+    : null;
+  const presence = redis ? createRedisPresence(redis) : createMemoryPresence();
+  const t = createTestApp({
+    callRingMs: options.callRingMs,
+    rateLimits: options.rateLimits,
+    redis,
+  });
   const server = http.createServer(t.app);
   const io = attachSocketServer(server, {
     env: testEnv,
@@ -25,8 +52,9 @@ export async function startRealtimeServer(
     hub: t.hub,
     chats: t.chats,
     calls: t.calls,
-    presence: createMemoryPresence(),
+    presence,
     limits: options.limits,
+    redis,
   });
   // Port 0 = "any free port"; the OS picks one, so parallel test files never clash.
   await new Promise<void>((resolve) => server.listen(0, resolve));
@@ -37,6 +65,8 @@ export async function startRealtimeServer(
     ...t,
     url,
     io,
+    presence,
+    redis,
     /** Connect as a user and wait until the server has accepted the connection. */
     async connect(accessToken: string | undefined): Promise<ClientSocket> {
       const socket: ClientSocket = connectClient(url, {
@@ -47,8 +77,10 @@ export async function startRealtimeServer(
         reconnection: false,
       });
       clients.push(socket);
+      // Wait for session:ready (not just 'connect'): only then is the socket in its rooms, so a
+      // test can't race the server's setup.
       await new Promise<void>((resolve, reject) => {
-        socket.once('connect', () => resolve());
+        socket.once('session:ready', () => resolve());
         socket.once('connect_error', reject);
       });
       return socket;
@@ -71,6 +103,9 @@ export async function startRealtimeServer(
       clients.forEach((c) => c.disconnect());
       t.calls.close();
       await new Promise<void>((resolve) => io.close(() => resolve()));
+      await socketHandlersIdle(io);
+      await presence.close();
+      await redis?.close();
     },
   };
 }

@@ -6,6 +6,7 @@ import { connectTestDb, dropTestDb } from './helpers/db.js';
 import { signupAndVerify, testEnv } from './helpers/app.js';
 import { auth, befriend, type Session } from './helpers/social.js';
 import { openDirect, sendText } from './helpers/chat.js';
+import { io as connectClient } from 'socket.io-client';
 import { collect, nextEvent, startRealtimeServer, type ClientSocket } from './helpers/realtime.js';
 import { Chat } from '../src/models/Chat.js';
 import { Message } from '../src/models/Message.js';
@@ -70,6 +71,33 @@ describe('connecting', () => {
     ]);
     await request(s.app).post('/api/auth/logout-all').set(auth(a)).expect(204);
     await closed;
+  });
+});
+
+describe('session:ready', () => {
+  it('comes once the socket is in its chat rooms, so nothing sent after it can be missed', async () => {
+    const a = await signupAndVerify(s);
+    const b = await signupAndVerify(s);
+    await befriend(s, a, b);
+    const chatId = await openDirect(s, a, b);
+    // A raw client (the helper itself waits for session:ready).
+    const socket: ClientSocket = connectClient(s.url, {
+      auth: { token: b.accessToken },
+      transports: ['websocket'],
+      forceNew: true,
+      reconnection: false,
+    });
+    try {
+      await new Promise<void>((resolve) => socket.once('session:ready', () => resolve()));
+      // At this moment the server must already have this socket in the chat's room.
+      const inRoom = await s.io.in(`chat:${chatId}`).fetchSockets();
+      expect(inRoom.map((x) => x.id)).toContain(socket.id);
+      const received = nextEvent(socket, 'message:new');
+      await sendText(s, a, chatId, 'sent right after ready');
+      expect((await received).text).toBe('sent right after ready');
+    } finally {
+      socket.disconnect();
+    }
   });
 });
 

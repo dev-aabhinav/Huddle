@@ -43,6 +43,12 @@ export interface ServerToClientEvents {
   'notification:new': (notification: NotificationView) => void;
   /** Your friend list or requests changed (request sent, accepted, removed...): refetch them. */
   'friends:changed': () => void;
+  /**
+   * This socket is now in all its rooms. Sent once per connection, after setup. The client
+   * starts its catch-up only now: anything stored before the catch-up query is in its answer,
+   * anything stored after the room join is broadcast to it, so nothing falls in between.
+   */
+  'session:ready': () => void;
 
   // --- Calls (ADR 0008, ADR 0030) ---
   /** Someone is calling you: sent to every one of your tabs/devices, so they all ring. */

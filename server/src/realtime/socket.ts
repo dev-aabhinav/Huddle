@@ -31,6 +31,8 @@ import {
 } from './events.js';
 import type { Hub, IoServer } from './hub.js';
 import type { PresenceStore } from './presence.js';
+import { createAdapter } from '@socket.io/redis-adapter';
+import type { RedisConnections } from '../db/redis.js';
 
 type HuddleSocket = Socket<ClientToServerEvents, ServerToClientEvents, object, SocketData>;
 
@@ -47,14 +49,18 @@ export interface SocketLimits {
 
 export const DEFAULT_SOCKET_LIMITS: SocketLimits = { messages: 30, windowMs: 10_000, signals: 200 };
 
-/**
- * Fixed-window counter per user, in memory. Like the REST limits (ADR 0010 notes), it resets
- * when the process restarts and is per instance; Redis can back it in M7 if needed.
- */
-function createWindowLimiter(max: number, windowMs: number) {
+/** A fixed-window counter: at most `max` per key per window. */
+interface WindowLimiter {
+  allow(key: string): Promise<boolean>;
+  /** Forget a key (a socket that disconnected), so memory doesn't grow forever. */
+  forget(key: string): void;
+}
+
+/** In memory: right for keys that live on one instance (a socket), or with a single instance. */
+function createWindowLimiter(max: number, windowMs: number): WindowLimiter {
   const windows = new Map<string, { start: number; count: number }>();
   return {
-    allow(key: string): boolean {
+    async allow(key: string): Promise<boolean> {
       const now = Date.now();
       const w = windows.get(key);
       if (!w || now - w.start >= windowMs) {
@@ -64,11 +70,54 @@ function createWindowLimiter(max: number, windowMs: number) {
       w.count += 1;
       return w.count <= max;
     },
-    /** Forget a key (a socket that disconnected), so the map doesn't grow forever. */
     forget(key: string) {
       windows.delete(key);
     },
   };
+}
+
+/**
+ * In Redis, shared by all instances (ADR 0031): a user's tabs may be connected to different
+ * instances, and the limit is per user. One MULTI: create the counter with an expiry if it
+ * doesn't exist (SET ... PX NX), then INCR it. The key disappears when the window ends.
+ * If Redis fails, the message is allowed (fail open) and the error logged.
+ */
+function createRedisWindowLimiter(
+  redis: RedisConnections,
+  name: string,
+  max: number,
+  windowMs: number,
+  logger: Logger,
+): WindowLimiter {
+  return {
+    async allow(key: string): Promise<boolean> {
+      const redisKey = `${redis.namespace}:sl:${name}:${key}`;
+      try {
+        const results = await redis.client
+          .multi()
+          .set(redisKey, '0', 'PX', windowMs, 'NX')
+          .incr(redisKey)
+          .exec();
+        const count = Number(results?.[1]?.[1] ?? 0);
+        return count <= max;
+      } catch (err) {
+        logger.warn({ err }, 'Socket rate limit check failed; allowing');
+        return true;
+      }
+    },
+    forget() {},
+  };
+}
+
+/**
+ * Disconnect handlers still running, per server. Shutdown waits for them before closing Redis
+ * and MongoDB, otherwise their last writes (presence, "offline" broadcasts) hit closed connections.
+ */
+const pendingDisconnects = new WeakMap<IoServer, Set<Promise<void>>>();
+
+/** Resolves when every disconnect handler that has started has finished. */
+export async function socketHandlersIdle(io: IoServer): Promise<void> {
+  await Promise.allSettled([...(pendingDisconnects.get(io) ?? [])]);
 }
 
 /** Turn any thrown error into an ack the client can show; unexpected ones are logged as bugs. */
@@ -101,11 +150,17 @@ export function attachSocketServer(
     calls: CallService;
     presence: PresenceStore;
     limits?: Partial<SocketLimits>;
+    /** Set when REDIS_URL is: rooms, emits and fetchSockets then span every instance. */
+    redis?: RedisConnections | null;
   },
 ): IoServer {
-  const { env, logger, hub, chats, calls, presence } = deps;
+  const { env, logger, hub, chats, calls, presence, redis } = deps;
   const limits = { ...DEFAULT_SOCKET_LIMITS, ...deps.limits };
-  const messageLimiter = createWindowLimiter(limits.messages, limits.windowMs);
+  // Messages are limited per USER, whose tabs may be on different instances: shared in Redis.
+  const messageLimiter = redis
+    ? createRedisWindowLimiter(redis, 'messages', limits.messages, limits.windowMs, logger)
+    : createWindowLimiter(limits.messages, limits.windowMs);
+  // Signals are limited per SOCKET, and a socket lives on exactly one instance: memory is right.
   const signalLimiter = createWindowLimiter(limits.signals, limits.windowMs);
 
   const io: IoServer = new Server(httpServer, {
@@ -116,6 +171,19 @@ export function attachSocketServer(
     // Largest single message from a client. Text is ≤ 2,000 chars; images go over REST.
     maxHttpBufferSize: 64 * 1024,
   });
+
+  // The Redis adapter (ADR 0007): io.to(room).emit(...) is published to Redis, every instance
+  // receives it and delivers it to the sockets in that room that IT holds. Same for
+  // fetchSockets, socketsJoin and disconnectSockets. Hostel analogy: the intercoms of all
+  // blocks are wired together, so an announcement for "room 12" is heard wherever room 12 is.
+  const pending = new Set<Promise<void>>();
+  pendingDisconnects.set(io, pending);
+
+  if (redis) {
+    io.adapter(
+      createAdapter(redis.client, redis.subscriber, { key: `${redis.namespace}:socket.io` }),
+    );
+  }
 
   /**
    * Handshake authentication: runs ONCE per connection, before "connection". The client sends
@@ -162,6 +230,8 @@ export function attachSocketServer(
       await socket.join(userRoom(userId));
       const chatIds = await chats.chatIdsOf(userId);
       if (chatIds.length > 0) await socket.join(chatIds.map(chatRoom));
+      // Only now can the client safely ask "what did I miss?" (see session:ready in events.ts).
+      socket.emit('session:ready');
       if (cameOnline) await broadcastPresence(userId, true, null);
     })().catch((err: unknown) => {
       logger.error({ err, userId }, 'Socket setup failed');
@@ -203,7 +273,7 @@ export function attachSocketServer(
     });
 
     on('message:send', sendMessageSchema, async ({ chatId, clientMessageId, text }) => {
-      if (!messageLimiter.allow(userId)) {
+      if (!(await messageLimiter.allow(userId))) {
         throw new AppError(429, 'RATE_LIMITED', 'You are sending messages too fast');
       }
       const { message } = await chats.send(userId, chatId, { clientMessageId, text });
@@ -253,29 +323,36 @@ export function attachSocketServer(
     on('call:decline', callIdSchema, async ({ callId }) => calls.decline(userId, callId));
     on('call:hangup', callIdSchema, async ({ callId }) => calls.hangup(userId, callId));
     on('call:signal', callSignalSchema, async ({ callId, data }) => {
-      if (!signalLimiter.allow(socket.id)) {
+      if (!(await signalLimiter.allow(socket.id))) {
         throw new AppError(429, 'RATE_LIMITED', 'Too many call signals');
       }
       await calls.signal(socket.id, callId, data);
     });
 
-    socket.on('disconnect', async () => {
+    socket.on('disconnect', () => {
       clearTimeout(expiryTimer);
       signalLimiter.forget(socket.id);
-      // A call this tab was in can't continue without it (ADR 0030).
-      calls
-        .socketGone(socket.id)
-        .catch((err: unknown) => logger.warn({ err, userId }, 'Ending calls on disconnect failed'));
-      try {
-        await ready;
-        if (await presence.disconnect(userId, socket.id)) {
-          const lastSeenAt = new Date();
-          await User.updateOne({ _id: userId }, { $set: { lastSeenAt } });
-          await broadcastPresence(userId, false, lastSeenAt.toISOString());
+      const work = (async () => {
+        // A call this tab was in can't continue without it (ADR 0030).
+        const callsEnded = calls
+          .socketGone(socket.id)
+          .catch((err: unknown) =>
+            logger.warn({ err, userId }, 'Ending calls on disconnect failed'),
+          );
+        try {
+          await ready;
+          if (await presence.disconnect(userId, socket.id)) {
+            const lastSeenAt = new Date();
+            await User.updateOne({ _id: userId }, { $set: { lastSeenAt } });
+            await broadcastPresence(userId, false, lastSeenAt.toISOString());
+          }
+        } catch (err) {
+          logger.warn({ err, userId }, 'Presence update on disconnect failed');
         }
-      } catch (err) {
-        logger.warn({ err, userId }, 'Presence update on disconnect failed');
-      }
+        await callsEnded;
+      })();
+      pending.add(work);
+      void work.finally(() => pending.delete(work));
     });
   });
 

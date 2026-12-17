@@ -8,6 +8,7 @@ import { REFRESH_COOKIE } from '../../src/routes/auth.js';
 import { ConsoleEmailSender } from '../../src/services/email/index.js';
 import type { MediaStore } from '../../src/services/media/index.js';
 import { FakeMediaStore } from './fakeMedia.js';
+import type { RedisConnections } from '../../src/db/redis.js';
 
 /** A complete, valid config for tests. Secrets are fake and only used inside tests. */
 export const testEnv = loadEnv({
@@ -35,6 +36,7 @@ export function createTestApp(
     rateLimits?: Partial<RateLimitConfig>;
     media?: MediaStore | null;
     callRingMs?: number;
+    redis?: RedisConnections | null;
   } = {},
 ) {
   const email = new ConsoleEmailSender(silentLogger);
@@ -45,6 +47,7 @@ export function createTestApp(
     email,
     media,
     callRingMs: options.callRingMs,
+    redis: options.redis ?? null,
     rateLimits: {
       login: 1000,
       emailSend: 1000,
