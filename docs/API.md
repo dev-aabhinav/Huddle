@@ -301,7 +301,8 @@ images (and works for text too). Uploads share the 20-per-15-minutes upload limi
 ## Notifications (`/api/notifications`) 🔒
 
 A **notification** is `{ id, type, actor: summary | null, postId, read, createdAt }`. Types:
-`friend_request`, `friend_accepted`, `post_liked`, `post_commented`. You are never notified about
+`friend_request`, `friend_accepted`, `post_liked`, `post_commented`, `call_missed` (someone
+called you and you didn't answer: they cancelled, it timed out, you were busy or offline). You are never notified about
 your own actions, liking the same post twice creates one notification, and notifications are
 deleted after 90 days. New ones also arrive live as `notification:new`.
 
@@ -311,6 +312,37 @@ deleted after 90 days. New ones also arrive live as `notification:new`.
 | GET    | `/api/notifications/unread-count`   | `200 { count }`                                           |
 | POST   | `/api/notifications/read`           | `204` (marks all as read)                                 |
 
-## Planned
+## Calls (`/api/calls`) 🔒
 
-Calls (M6).
+Ringing, answering and the WebRTC setup go over Socket.IO
+([SOCKET_EVENTS.md](SOCKET_EVENTS.md#calls)). REST has the history and the ICE servers.
+
+A **call** is `{ id, kind: "audio" | "video", status, direction: "outgoing" | "incoming", peer: summary | null, createdAt, answeredAt, endedAt }`.
+`status` is `ringing`, `ongoing`, `ended`, `missed`, `declined` or `busy`. `peer` is the other
+person (`null` if they deleted their account). The call lasted `endedAt − answeredAt`.
+
+| Method | Path                        | Success                                                          |
+| ------ | --------------------------- | ---------------------------------------------------------------- |
+| GET    | `/api/calls?limit=&cursor=` | `200 { items: [call], nextCursor }`, newest first, limit ≤ 50    |
+| GET    | `/api/calls/ice-servers`    | `200 { iceServers, ttlSeconds }`, with `Cache-Control: no-store` |
+
+`iceServers` goes straight into `new RTCPeerConnection({ iceServers })`:
+
+```json
+{
+  "iceServers": [
+    { "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] },
+    {
+      "urls": ["turn:turn.example.com:3478?transport=udp"],
+      "username": "1797451200:6650f1c2a9b8e4d3c2b1a090",
+      "credential": "base64 HMAC-SHA1 of the username"
+    }
+  ],
+  "ttlSeconds": 3600
+}
+```
+
+The TURN entry is there only when the server has `TURN_URLS` and `TURN_SECRET`. Its username is
+`<expiry unix time>:<user id>` and the credential is `base64(HMAC-SHA1(TURN_SECRET, username))`,
+which the TURN server can check with the same secret; the pair stops working at the expiry
+time ([ADR 0009](adr/0009-turn-provider.md)). Fetch it right before each call.

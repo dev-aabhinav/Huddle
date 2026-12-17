@@ -10,7 +10,7 @@ Third-party libraries are used only as normal package dependencies, under their 
 Helmet, cors, Socket.IO and its browser client (socket.io-client), React, React Router, react-redux, Vite, Tailwind CSS, Redux Toolkit,
 Vitest, Testing Library (including user-event), Mock Service Worker (MSW),
 ESLint, Prettier, multer, pino, cookie-parser, express-rate-limit (all MIT), argon2 (MIT) and the
-Cloudinary Node SDK (MIT).
+Cloudinary Node SDK (MIT). Browser end-to-end tests use Playwright (`@playwright/test`, Apache-2.0).
 
 ## Images and assets
 
@@ -25,3 +25,12 @@ added to this table when they are introduced.
 ## Docker images
 
 `mongo` and `redis` official images from Docker Hub, used unmodified for local development and CI.
+
+`coturn/coturn` (the coturn TURN/STUN server, BSD-3-Clause) for local call testing
+only, used unmodified behind the `turn` Compose profile.
+
+## External services used by the app
+
+Public STUN servers `stun.cloudflare.com` (Cloudflare) and `stun.l.google.com` (Google), free
+public services that tell a browser its public address during call setup. Configurable with
+`STUN_URLS`.

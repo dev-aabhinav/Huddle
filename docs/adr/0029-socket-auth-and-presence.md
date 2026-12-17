@@ -78,3 +78,12 @@ server closes it when that token expires, so a socket can't outlive its session;
 everywhere or changing the password closes all the user's sockets immediately. Rooms decide who
 receives what, and anything stored re-checks membership in the query. Presence is a per-user count
 of open sockets, so tabs don't flicker, behind an interface that moves to Redis when we scale out."
+
+## Amendment (M6, 2026-12-17): refreshing the token on an open socket
+
+Disconnecting at expiry would cut a call every 15 minutes. The client now refreshes its session
+about 60 seconds before the access token expires and sends the new token with `auth:refresh`.
+The server verifies it exactly like a handshake token, refuses a token for another user
+(`WRONG_USER`), and moves the expiry timer. A socket still never outlives the last token it
+proved; a client that stops refreshing is disconnected as before. Details in
+[ADR 0030](0030-call-signaling.md).

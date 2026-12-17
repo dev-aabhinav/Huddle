@@ -48,3 +48,11 @@ short-lived and issued by our API, never hard-coded in the frontend.
 answer and the ICE candidates, over the Socket.IO connection that's already authenticated. STUN
 handles most NATs, TURN relays when a direct path is impossible. For group calls I would switch
 to an SFU so each person uploads one stream instead of one per participant."
+
+## Amendment (M6, 2026-12-17)
+
+Built as decided, with one change: the three relay events sketched above (`call:offer`,
+`call:answer`, `call:ice-candidate`) became a single `call:signal` event carrying
+`{ type: 'offer' | 'answer', sdp }` or `{ type: 'candidate', candidate }`. Call state, per-socket
+routing and failure handling are in [ADR 0030](0030-call-signaling.md). The two-browser
+Playwright test exists (`e2e/calls.spec.ts`) and runs in CI.

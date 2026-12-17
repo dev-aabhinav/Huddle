@@ -50,3 +50,17 @@ Pricing checked on 2026-12-16 (re-check before signing up):
 behind symmetric NATs, TURN relays the media. I used Cloudflare's TURN because it has a large free
 tier, and my API mints short-lived credentials so the key never ships to the browser. Locally I
 run coturn in Docker to test the relay path."
+
+## Amendment (M6, 2026-12-17)
+
+- **Built so far:** local coturn (`docker compose --profile turn up -d turn`) and
+  `GET /api/calls/ice-servers`. The API issues credentials with coturn's shared-secret ("TURN REST
+  API") scheme: `username = "<expiry>:<userId>"`, `credential = base64(HMAC-SHA1(TURN_SECRET,
+username))`. The secret stays on the servers; a leaked pair expires after `TURN_TTL_SECONDS`
+  (default 1 hour). Without `TURN_URLS`/`TURN_SECRET` the endpoint returns STUN only.
+- **Checked:** with `iceTransportPolicy: 'relay'` (browsers may only use TURN) the Playwright
+  call tests pass through coturn, and fail with a wrong `TURN_SECRET`, so the relay really is in
+  the path ([benchmark](../../bench/results/2026-12-17-call-setup.md)).
+- **Still open:** Cloudflare's credentials come from an API call, not from a shared secret, so M8
+  adds a second credential source next to the coturn one. Status stays **Proposed** until the
+  owner approves creating the Cloudflare account.
