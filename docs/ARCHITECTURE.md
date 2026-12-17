@@ -59,44 +59,50 @@ flowchart LR
 | Call signaling                      | WebRTC offer/answer/ICE relay, call state                             | planned (M6)      |
 | Redis adapter + load balancer       | multi-instance fan-out                                                | planned (M7)      |
 
-### Web app structure (built, M4; [ADR 0016](adr/0016-frontend-stack.md), [ADR 0028](adr/0028-client-session-and-cache-updates.md))
+### Web app structure (built, M4, chat added in M5; [ADR 0016](adr/0016-frontend-stack.md), [ADR 0028](adr/0028-client-session-and-cache-updates.md))
 
 ```mermaid
 flowchart TB
-    main["main.tsx<br/>makeStore · applyTheme · createBrowserRouter"] --> App["App.tsx<br/>Provider + SessionBootstrap + RouterProvider"]
+    main["main.tsx<br/>makeStore · createRealtime · applyTheme · createBrowserRouter"] --> App["App.tsx<br/>Provider + SessionBootstrap + RealtimeProvider + RouterProvider"]
     App --> Routes["routes.tsx"]
     Routes --> Guest["GuestOnly + AuthLayout<br/>/login /signup /forgot-password"]
     Routes --> Open["AuthLayout<br/>/verify /reset-password"]
-    Routes --> Auth["RequireAuth + Layout<br/>/ /friends /search /u/:username /posts/:id /settings"]
-    Auth --> Pages["pages/*"] --> Components["components/*<br/>PostCard, Composer, Stories, FriendButton..."]
+    Routes --> Auth["RequireAuth + Layout<br/>/ /friends /search /u/:username /posts/:id /chats /notifications /settings"]
+    Auth --> Pages["pages/*"] --> Components["components/*<br/>PostCard, Composer, Stories, chat/Conversation..."]
     Pages -- "useXQuery / useXMutation hooks" --> RTKQ
     subgraph Store["Redux store (app/store.ts)"]
       AuthSlice["auth slice<br/>status · accessToken · user"]
       ThemeSlice["theme slice"]
-      RTKQ["RTK Query cache 'api'<br/>authApi · usersApi · friendsApi · postsApi · storiesApi"]
+      ChatSlice["chat slice<br/>connection · presence · typing · outbox"]
+      RTKQ["RTK Query cache 'api'<br/>authApi · usersApi · friendsApi · postsApi · storiesApi · chatsApi"]
     end
+    RT["realtime/realtime.ts<br/>one Socket.IO client"] -- "patch cache on events" --> RTKQ
+    RT --> ChatSlice
+    RT <-- "Socket.IO (auth.token)" --> API
     RTKQ --> BQ["baseQueryWithReauth<br/>adds Bearer token · refreshes once on 401"]
     BQ -- "fetch /api/... (credentials: include)" --> API[(Huddle API)]
     ThemeSlice -. "listener middleware" .-> HTML["&lt;html class='dark'&gt; + localStorage"]
 ```
 
-| Piece                              | What it does                                                                                                                     |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `client/src/api/*`                 | one `createApi` with endpoints injected per feature; tags (`Feed`, `Friends`, `Profile`...) say what to refetch after a write    |
-| `client/src/features/*`            | plain Redux slices: `auth` (session) and `theme`                                                                                 |
-| `client/src/components/guards.tsx` | `RequireAuth` shows a spinner while the session is checked, then redirects anonymous users to `/login` with the page they wanted |
-| Infinite lists                     | feed, comments, friends, search and profile posts use RTK Query infinite queries driven by the API's `nextCursor`                |
-| Dark mode                          | an inline script in `index.html` sets the class before React loads (no light flash); the theme slice keeps it in sync            |
-| Tests                              | Vitest + Testing Library + user-event; Mock Service Worker answers `/api/*` at the network level                                 |
+| Piece                              | What it does                                                                                                                                                          |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client/src/api/*`                 | one `createApi` with endpoints injected per feature; tags (`Feed`, `Friends`, `Profile`...) say what to refetch after a write                                         |
+| `client/src/features/*`            | plain Redux slices: `auth` (session), `theme`, and `chat` (connection state, presence, who is typing, unsent messages)                                                |
+| `client/src/realtime/*`            | the socket client: connects when logged in, patches the RTK Query cache on events, outbox with retries, catch-up on reconnect                                         |
+| `client/src/components/guards.tsx` | `RequireAuth` shows a spinner while the session is checked, then redirects anonymous users to `/login` with the page they wanted                                      |
+| Infinite lists                     | feed, comments, friends, search and profile posts use RTK Query infinite queries driven by the API's `nextCursor`                                                     |
+| Dark mode                          | an inline script in `index.html` sets the class before React loads (no light flash); the theme slice keeps it in sync                                                 |
+| Tests                              | Vitest + Testing Library + user-event; Mock Service Worker answers `/api/*` at the network level; a fake socket stands in for Socket.IO                               |
+| Bundle size                        | one JavaScript bundle; since M5 the build warns it is over 500 kB minified (519 kB; 161 kB gzipped, as printed by `vite build`). Splitting by route is planned for M9 |
 
 ## 2. Two communication layers
 
-|                    | REST (`/api/...`)                                          | Socket.IO                                                                |
-| ------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Used for           | loading and changing data: profile, feed, history, uploads | things that _just happened_: new message, typing, presence, call signals |
-| Auth               | `Authorization: Bearer <access token>`                     | access token in the handshake `auth` field, checked once on connect      |
-| Shape              | request → response                                         | events both ways, with acknowledgements                                  |
-| After a disconnect | —                                                          | client re-fetches missed data through REST                               |
+|                    | REST (`/api/...`)                                          | Socket.IO                                                                                                   |
+| ------------------ | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Used for           | loading and changing data: profile, feed, history, uploads | things that _just happened_: new message, typing, presence, call signals                                    |
+| Auth               | `Authorization: Bearer <access token>`                     | access token in the handshake `auth` field, checked on connect; the socket is closed when the token expires |
+| Shape              | request → response                                         | events both ways, with acknowledgements                                                                     |
+| After a disconnect | —                                                          | client re-fetches missed data through REST                                                                  |
 
 ## 3. Request pipeline (built in M0–M1)
 
@@ -117,7 +123,7 @@ Layers inside the API:
 | Service       | `services/auth.ts`, `services/tokens.ts` | no: plain functions, reusable from sockets (M5)  |
 | Model         | `models/User.ts`                         | no: schema, indexes                              |
 
-## 4. Data model (users, sessions, codes, friends, posts, likes, comments and stories built; the rest planned)
+## 4. Data model (all built except calls, planned for M6)
 
 ```mermaid
 erDiagram
@@ -198,9 +204,11 @@ erDiagram
     }
     CHAT {
       string type "direct | group"
-      string name
-      object[] members "user, role, lastReadSeq, lastDeliveredSeq"
+      string name "groups only, max 60"
+      string directKey "sorted pair of ids, unique (direct only)"
+      object[] members "user, lastDeliveredSeq, lastReadSeq, joinedAt; max 50"
       int lastSeq "atomic counter"
+      object lastMessage "copy for the chat list preview"
       date lastMessageAt
     }
     MESSAGE {
@@ -213,11 +221,12 @@ erDiagram
       date createdAt
     }
     NOTIFICATION {
-      ObjectId user
-      string type
+      ObjectId user "recipient"
+      string type "friend_request | friend_accepted | post_liked | post_commented"
       ObjectId actor
+      ObjectId post
       bool read
-      date createdAt
+      date createdAt "TTL 90 days"
     }
     CALL {
       ObjectId caller
@@ -229,24 +238,25 @@ erDiagram
     }
 ```
 
-Indexes, each tied to a query (chats, messages and notifications are planned; the rest are built):
+Indexes, each tied to a query:
 
-| Collection        | Index                                                                                 | Serves                                                                                                                              |
-| ----------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| users             | `{ email: 1 }` unique, `{ username: 1 }` unique                                       | login, sign-up uniqueness, profile by username                                                                                      |
-| users             | `{ searchTerms: 1 }` (multikey)                                                       | prefix search `^q` on any name word or username                                                                                     |
-| users             | `{ friends: 1 }` (multikey)                                                           | "who has X as a friend" (account deletion cleanup)                                                                                  |
-| users             | `{ unverifiedExpiresAt: 1 }` TTL                                                      | delete unverified sign-ups after 24 h                                                                                               |
-| verificationcodes | `{ user: 1, purpose: 1 }` unique; `{ expiresAt: 1 }` TTL                              | one live code per purpose; cleanup                                                                                                  |
-| refreshtokens     | `{ tokenHash: 1 }` unique; `{ expiresAt: 1 }` TTL                                     | refresh lookup; automatic cleanup                                                                                                   |
-| friendrequests    | `{ from: 1, to: 1 }` unique; `{ to: 1, createdAt: -1 }`; `{ from: 1, createdAt: -1 }` | no duplicate requests; incoming list; outgoing list                                                                                 |
-| posts             | `{ author: 1, createdAt: -1, _id: -1 }`                                               | feed (`author $in`, merged per author, no in-memory sort: [checked](../bench/results/2026-12-16-feed-query-plan.md)); profile posts |
-| likes             | `{ post: 1, user: 1 }` unique; `{ user: 1 }`                                          | one like per user; "did I like these posts?"; account cleanup                                                                       |
-| comments          | `{ post: 1, createdAt: 1, _id: 1 }`; `{ author: 1 }`                                  | comments under a post, oldest first; account cleanup                                                                                |
-| stories           | `{ expiresAt: 1 }` TTL (`expireAfterSeconds: 21600`); `{ author: 1, expiresAt: 1 }`   | safety-net expiry; live stories of me and friends                                                                                   |
-| chats             | `{ 'members.user': 1, lastMessageAt: -1 }`                                            | chat list sorted by activity                                                                                                        |
-| messages          | `{ chat: 1, seq: -1 }` unique; `{ sender: 1, clientMessageId: 1 }` unique             | history + catch-up; idempotent sends                                                                                                |
-| notifications     | `{ user: 1, createdAt: -1 }`                                                          | notification list                                                                                                                   |
+| Collection        | Index                                                                                      | Serves                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| users             | `{ email: 1 }` unique, `{ username: 1 }` unique                                            | login, sign-up uniqueness, profile by username                                                                                      |
+| users             | `{ searchTerms: 1 }` (multikey)                                                            | prefix search `^q` on any name word or username                                                                                     |
+| users             | `{ friends: 1 }` (multikey)                                                                | "who has X as a friend" (account deletion cleanup)                                                                                  |
+| users             | `{ unverifiedExpiresAt: 1 }` TTL                                                           | delete unverified sign-ups after 24 h                                                                                               |
+| verificationcodes | `{ user: 1, purpose: 1 }` unique; `{ expiresAt: 1 }` TTL                                   | one live code per purpose; cleanup                                                                                                  |
+| refreshtokens     | `{ tokenHash: 1 }` unique; `{ expiresAt: 1 }` TTL                                          | refresh lookup; automatic cleanup                                                                                                   |
+| friendrequests    | `{ from: 1, to: 1 }` unique; `{ to: 1, createdAt: -1 }`; `{ from: 1, createdAt: -1 }`      | no duplicate requests; incoming list; outgoing list                                                                                 |
+| posts             | `{ author: 1, createdAt: -1, _id: -1 }`                                                    | feed (`author $in`, merged per author, no in-memory sort: [checked](../bench/results/2026-12-16-feed-query-plan.md)); profile posts |
+| likes             | `{ post: 1, user: 1 }` unique; `{ user: 1 }`                                               | one like per user; "did I like these posts?"; account cleanup                                                                       |
+| comments          | `{ post: 1, createdAt: 1, _id: 1 }`; `{ author: 1 }`                                       | comments under a post, oldest first; account cleanup                                                                                |
+| stories           | `{ expiresAt: 1 }` TTL (`expireAfterSeconds: 21600`); `{ author: 1, expiresAt: 1 }`        | safety-net expiry; live stories of me and friends                                                                                   |
+| chats             | `{ 'members.user': 1, lastMessageAt: -1, _id: -1 }`; `{ directKey: 1 }` unique (partial)   | my chats sorted by activity (cursor pagination); one direct chat per pair                                                           |
+| messages          | `{ chat: 1, seq: -1 }` unique; `{ sender: 1, clientMessageId: 1 }` unique                  | history + catch-up; idempotent sends                                                                                                |
+| notifications     | `{ user: 1, createdAt: -1, _id: -1 }`; `{ user: 1, read: 1 }`; `{ createdAt: 1 }` TTL 90 d | notification list; unread count; cleanup                                                                                            |
+| notifications     | `{ user: 1, actor: 1, post: 1 }` unique, partial (`post_liked` only); `{ actor: 1 }`       | one "liked your post" per person and post (like/unlike spam); account cleanup                                                       |
 
 ### Friend request flow (built, M2; [ADR 0025](adr/0025-friendships-as-arrays.md))
 
@@ -374,7 +384,15 @@ sequenceDiagram
     Note over R: refresh fails → loggedOut → RequireAuth redirects to /login
 ```
 
-## 6. Message delivery (planned, M5; [ADR 0021](adr/0021-message-delivery-guarantees.md))
+## 6. Chat and real-time events (built, M5; [ADR 0021](adr/0021-message-delivery-guarantees.md), [ADR 0029](adr/0029-socket-auth-and-presence.md))
+
+Every event and payload: [SOCKET_EVENTS.md](SOCKET_EVENTS.md).
+
+Hostel analogy: REST is the hostel office (you go and ask, it answers). Socket.IO is the intercom
+in each room: the office can call you the moment something happens. Presence is the in/out board
+at the gate, and the JWT in the handshake is the ID card you show before getting an intercom.
+
+### Sending a message
 
 ```mermaid
 sequenceDiagram
@@ -382,17 +400,66 @@ sequenceDiagram
     participant A as API (Socket.IO)
     participant D as MongoDB
     participant R as Recipient(s)
-    S->>S: clientMessageId = uuid(); show as "sending"
+    S->>S: clientMessageId = uuid(); put in outbox, show "Sending…"
     S->>A: message:send {chatId, clientMessageId, text}
-    A->>A: validate (Zod), check membership
-    A->>D: chats.findOneAndUpdate($inc lastSeq) → seq
-    A->>D: messages.insert {chat, seq, sender, clientMessageId}
-    Note over A,D: duplicate (sender, clientMessageId) → return the saved message
-    A-->>S: ack {ok, message: {_id, seq, createdAt}}
-    A->>R: message:new (room chat:<id>)
+    A->>A: validate (Zod), rate limit (30 / 10 s)
+    A->>D: duplicate (sender, clientMessageId)? → return the stored message
+    A->>D: chats.findOneAndUpdate({_id, members.user: me}, $inc lastSeq) → seq
+    A->>D: messages.insert {chat, seq, sender, clientMessageId, text}
+    Note over A,D: duplicate-key race → return the stored message
+    A->>D: chat.lastMessage / lastMessageAt (chat list preview)
+    A-->>S: ack {ok, message}
+    A->>R: message:new (room chat:<id>, includes the sender's other tabs)
     R-->>A: message:delivered {chatId, seq}
-    Note over S: no ack in time → resend with the SAME clientMessageId
+    A->>S: receipt {userId, lastDeliveredSeq, lastReadSeq}
+    Note over S: no ack in 5 s → resend with the SAME clientMessageId (3 attempts), then "Retry"
 ```
+
+Membership is checked inside the `$inc` itself (the update's filter includes `members.user`), so
+there is no gap between "is a member?" and "take a number". A failure after taking a number
+leaves a gap in `seq`; nothing waits for missing numbers, so gaps are harmless.
+
+### Reconnect catch-up (in the browser)
+
+```mermaid
+flowchart TD
+    C[socket connects or reconnects] --> I[refetch chat list, notifications, friend lists]
+    C --> L{for each chat with cached messages}
+    L --> G["GET /api/chats/:id/messages?after=highest seq held"]
+    G --> M[merge: dedupe by id and clientMessageId, sort by seq]
+    M --> N{nextCursor?}
+    N -- yes --> G
+    N -- no --> F[flush outbox: resend unsent messages, same clientMessageId]
+    F --> P[ask presence of chat partners: presence:get]
+```
+
+Messages live in the RTK Query cache (newest-first pages, like the REST response). Live events
+patch the cache directly instead of refetching; the same helpers merge the socket ack, the
+`message:new` broadcast and catch-up results, so a message is shown once whichever arrives first.
+
+### Receipts and unread counts
+
+Each member has two numbers per chat: `lastDeliveredSeq` and `lastReadSeq` ("everything up to N").
+They only move forward (`$max`, and the filter skips no-op updates, so nothing is broadcast when
+nothing changed). A chat looks the same to every member, so one `chat` object can be pushed to the
+whole room; each client computes its unread count as `lastSeq − my lastReadSeq`. The sender's
+newest message shows Sent / Delivered / Seen (groups: "Seen by N" / "Seen by everyone").
+
+### Presence and typing
+
+- A user is **online** while they have at least one socket open (count per user, so a second tab
+  is not "coming online" and closing one of two tabs is not "offline"). The count is in the API's
+  memory for now; it moves to Redis behind the same interface in M7.
+- Online/offline is sent only to **friends**. Going offline stores `lastSeenAt` on the user.
+- Typing is relayed, never stored: the server forwards it only if the socket is in the chat's
+  room. The browser sends "stopped" after 3 seconds without a keystroke.
+
+### Notifications
+
+Friend requests, accepted requests, likes and comments create a notification (best effort: a
+failure is logged and never fails the like or comment). It is stored, then pushed as
+`notification:new`. Friend changes also push `friends:changed` to both people, which replaced the
+web app's polling.
 
 ## 7. WebRTC call setup (planned, M6; [ADR 0008](adr/0008-webrtc-p2p-video.md))
 

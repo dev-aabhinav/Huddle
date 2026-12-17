@@ -7,7 +7,7 @@ All application code in this repository was written for Huddle and is released u
 
 Third-party libraries are used only as normal package dependencies, under their own licences
 (listed in each package's `LICENSE` inside `node_modules`). Main ones: Express, Mongoose, Zod,
-Helmet, cors, Socket.IO, React, React Router, react-redux, Vite, Tailwind CSS, Redux Toolkit,
+Helmet, cors, Socket.IO and its browser client (socket.io-client), React, React Router, react-redux, Vite, Tailwind CSS, Redux Toolkit,
 Vitest, Testing Library (including user-event), Mock Service Worker (MSW),
 ESLint, Prettier, multer, pino, cookie-parser, express-rate-limit (all MIT), argon2 (MIT) and the
 Cloudinary Node SDK (MIT).
